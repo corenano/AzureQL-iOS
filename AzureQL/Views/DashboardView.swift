@@ -27,9 +27,6 @@ struct DashboardView: View {
                     runtimeCard
                     topListsCard
                     labelsCard
-                    if let info = systemInfo {
-                        systemCard(info)
-                    }
                 }
                 .padding()
             }
@@ -93,6 +90,7 @@ struct DashboardView: View {
                 .frame(height: 160)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding()
         .cardStyle()
     }
@@ -142,9 +140,26 @@ struct DashboardView: View {
                     Text("面板已运行 \(formatDuration(up))").font(.caption).foregroundColor(.secondary)
                 }
             }
+            if let info = systemInfo {
+                Divider().padding(.vertical, 2)
+                Text("面板信息").font(.headline)
+                if let v = info.version { infoRow("版本", v) }
+                if let b = info.branch { infoRow("分支", b) }
+                if let t = info.publishTime { infoRow("发布时间", formatDateTime(t)) }
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding()
         .cardStyle()
+    }
+
+    private func infoRow(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label).foregroundColor(.secondary)
+            Spacer()
+            Text(value)
+        }
+        .font(.subheadline)
     }
 
     private var topListsCard: some View {
@@ -175,6 +190,7 @@ struct DashboardView: View {
                 Text("排行榜暂无数据").font(.headline)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding()
         .cardStyle()
     }
@@ -195,17 +211,7 @@ struct DashboardView: View {
                 }
             }
         }
-        .padding()
-        .cardStyle()
-    }
-
-    private func systemCard(_ info: SystemInfo) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("面板信息").font(.headline)
-            if let v = info.version { Text("版本：\(v)").font(.subheadline) }
-            if let b = info.branch { Text("分支：\(b)").font(.subheadline) }
-            if let t = info.publishTime { Text("发布时间：\(formatDateTime(t))").font(.subheadline) }
-        }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding()
         .cardStyle()
     }
