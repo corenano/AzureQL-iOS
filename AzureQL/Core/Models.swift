@@ -408,8 +408,7 @@ struct SubscriptionItem: Codable, Identifiable, Hashable {
         case pullType = "pull_type"
         case pullOption = "pull_option"
         case logPath = "log_path"
-        case isDisabled = "is_disabled"
-        case isDisabledCamel = "isDisabled"
+        case isDisabled
     }
 
     var isRunning: Bool { status == 0 }
@@ -444,7 +443,7 @@ extension SubscriptionItem {
         pullType = c.flexString(.pullType)
         pid = c.flexInt(.pid)
         logPath = c.flexString(.logPath) ?? ""
-        isDisabled = c.flexInt(.isDisabled) ?? c.flexInt(.isDisabledCamel) ?? 0
+        isDisabled = c.flexInt(.isDisabled) ?? 0
         alias = c.flexString(.alias) ?? ""
         autoAddCron = c.flexBool(.autoAddCron)
         autoDelCron = c.flexBool(.autoDelCron)
