@@ -231,7 +231,7 @@ struct DashboardView: View {
             systemInfo = try? await api.systemInfo()
             await loadTrend()
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 

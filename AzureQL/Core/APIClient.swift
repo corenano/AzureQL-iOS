@@ -20,6 +20,16 @@ enum APIError: LocalizedError {
     }
 }
 
+extension Error {
+    /// True when the error just means the work was cancelled (e.g. the user
+    /// switched tabs mid-request). Such errors should never be shown.
+    var isCancellation: Bool {
+        if self is CancellationError { return true }
+        if let u = self as? URLError, u.code == .cancelled { return true }
+        return false
+    }
+}
+
 /// Qinglong API client. Supports both auth systems:
 /// - password mode: /api/* with panel JWT (login + optional 2FA)
 /// - openAPI mode: /open/* with app token from client_id/client_secret
@@ -164,6 +174,10 @@ final class APIClient {
         do {
             (data, response) = try await session.data(for: req)
         } catch {
+            // View switching cancels in-flight requests; surface that as a
+            // cancellation so callers can stay silent instead of showing
+            // "网络错误：已取消".
+            if error.isCancellation { throw CancellationError() }
             throw APIError.network(error.localizedDescription)
         }
         if let http = response as? HTTPURLResponse, http.statusCode == 401, authorized {
@@ -176,6 +190,7 @@ final class APIClient {
                 let (d2, _) = try await session.data(for: req)
                 return d2
             } catch {
+                if error.isCancellation { throw CancellationError() }
                 throw APIError.network(error.localizedDescription)
             }
         }
@@ -512,7 +527,17 @@ final class APIClient {
         var req = URLRequest(url: url)
         req.httpMethod = "PUT"
         req.setValue("Bearer \(try await ensureToken())", forHTTPHeaderField: "Authorization")
+        req.timeoutInterval = 300
         let (data, _) = try await session.data(for: req)
+        // On failure the panel returns a JSON envelope instead of the tgz;
+        // don't silently save that as a "backup".
+        let isGzip = data.count >= 2 && data[data.startIndex] == 0x1f && data[data.index(after: data.startIndex)] == 0x8b
+        if !isGzip {
+            if let probe = try? JSONDecoder().decode(CodeProbe.self, from: data), probe.code != 200 {
+                throw APIError.server(code: probe.code, message: probe.message ?? "")
+            }
+            throw APIError.decoding("导出返回的不是备份文件")
+        }
         return data
     }
 
@@ -531,7 +556,27 @@ final class APIClient {
         body.append(data)
         body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
         req.httpBody = body
+        req.timeoutInterval = 300
         let (respData, _) = try await session.data(for: req)
-        let _: EmptyData = try decodeEnvelope(respData)
+        // Server replies {code:200, data: "<tar output>"}; decoding as
+        // EmptyData would always fail on the string payload.
+        let _: String = try decodeEnvelope(respData)
+    }
+
+    /// Apply imported data. The panel only unpacks the upload into tmp;
+    /// `PUT /system/reload {"type":"data"}` runs `ql reload data` and
+    /// restarts the panel process, so the response may never arrive.
+    func reloadData() async {
+        guard let base = baseURL else { return }
+        let url = base.appendingPathComponent("/api/system/reload")
+        var req = URLRequest(url: url)
+        req.httpMethod = "PUT"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["type": "data"])
+        if let t = try? await ensureToken() {
+            req.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization")
+        }
+        req.timeoutInterval = 15
+        _ = try? await session.data(for: req)
     }
 }

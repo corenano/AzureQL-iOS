@@ -21,13 +21,24 @@ struct EnvsView: View {
                 }
                 List(selection: $selection) {
                     ForEach(filtered) { env in
-                        EnvRow(env: env)
-                            .tag(env.id)
-                            .onTapGesture {
+                        // A Button row (not onTapGesture) so taps track the
+                        // finger reliably and don't fight List selection:
+                        // in edit mode a tap toggles selection, otherwise
+                        // it opens the editor.
+                        Button {
+                            if editMode == .active {
+                                if selection.contains(env.id) { selection.remove(env.id) }
+                                else { selection.insert(env.id) }
+                            } else {
                                 editing = env
                                 showEditor = true
                             }
-                            .swipeActions(edge: .leading) {
+                        } label: {
+                            EnvRow(env: env)
+                        }
+                        .buttonStyle(.plain)
+                        .tag(env.id)
+                        .swipeActions(edge: .leading) {
                                 if env.isEnabled {
                                     Button {
                                         Task { await act { try await $0.disableEnvs([env.id]) } }
@@ -42,6 +53,10 @@ struct EnvsView: View {
                                 Button(role: .destructive) {
                                     Task { await deleteEnvsLocally([env.id]) }
                                 } label: { Label("删除", systemImage: "trash") }
+                                Button {
+                                    editing = env
+                                    showEditor = true
+                                } label: { Label("编辑", systemImage: "pencil") }
                             }
                     }
                     .onMove { from, to in
@@ -104,7 +119,7 @@ struct EnvsView: View {
             try await api.moveEnv(id: item.id, fromIndex: first, toIndex: dest)
             await load()
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 
@@ -121,7 +136,7 @@ struct EnvsView: View {
             if let pid = appState.currentProfileID { CacheStore.save(envs, profileID: pid, key: "envs") }
             errorText = nil
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 
@@ -136,7 +151,7 @@ struct EnvsView: View {
             selection.subtract(idSet)
             if let pid = appState.currentProfileID { CacheStore.save(envs, profileID: pid, key: "envs") }
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 
@@ -146,7 +161,7 @@ struct EnvsView: View {
             try await op(api)
             await load()
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 }
@@ -156,7 +171,9 @@ struct EnvRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text(env.name).font(.subheadline.weight(.medium)).lineLimit(1)
+                Text(env.name).font(.subheadline.weight(.medium))
+                    .foregroundColor(env.isEnabled ? .primary : .secondary)
+                    .lineLimit(1)
                 Spacer()
                 Text(env.isEnabled ? "已启用" : "已禁用")
                     .font(.caption2)
@@ -171,6 +188,9 @@ struct EnvRow: View {
             }
         }
         .padding(.vertical, 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .opacity(env.isEnabled ? 1 : 0.55)
     }
 }
 
@@ -229,7 +249,7 @@ struct EnvEditView: View {
             await onSaved()
             dismiss()
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 }
@@ -297,7 +317,7 @@ struct EnvImportView: View {
             await onSaved()
             dismiss()
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 }

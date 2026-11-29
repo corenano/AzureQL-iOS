@@ -104,7 +104,7 @@ struct SubscriptionsView: View {
             if let pid = appState.currentProfileID { CacheStore.save(subs, profileID: pid, key: "subscriptions") }
             errorText = nil
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 
@@ -118,7 +118,7 @@ struct SubscriptionsView: View {
             subs.removeAll { idSet.contains($0.id) }
             if let pid = appState.currentProfileID { CacheStore.save(subs, profileID: pid, key: "subscriptions") }
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 
@@ -128,7 +128,7 @@ struct SubscriptionsView: View {
             try await op(api)
             await load()
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 }
@@ -183,7 +183,7 @@ struct SubscriptionDetailView: View {
 
     private func act(_ op: (APIClient) async throws -> Void) async {
         guard let api = appState.api else { return }
-        do { try await op(api) } catch { errorText = error.localizedDescription }
+        do { try await op(api) } catch { if !error.isCancellation { errorText = error.localizedDescription } }
     }
 }
 
@@ -348,7 +348,7 @@ struct SubscriptionEditView: View {
             await onSaved()
             dismiss()
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 }

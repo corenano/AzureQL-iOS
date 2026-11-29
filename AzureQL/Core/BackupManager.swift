@@ -116,7 +116,7 @@ final class WebDAVClient {
             if chunk.hasPrefix("D:href>") || chunk.hasPrefix("href>") {
                 let href = chunk.components(separatedBy: ">").dropFirst().joined(separator: ">")
                 let name = (href as NSString).lastPathComponent.removingPercentEncoding ?? href
-                if name.hasSuffix(".zip") {
+                if name.hasSuffix(".tgz") || name.hasSuffix(".zip") {
                     metas.append(BackupMeta(name: name, source: "webdav"))
                 }
             }
@@ -274,7 +274,7 @@ final class S3Client {
         for chunk in text.components(separatedBy: "<Key>") {
             if let end = chunk.firstIndex(of: "<") {
                 let key = String(chunk[..<end])
-                if key.hasSuffix(".zip") {
+                if key.hasSuffix(".tgz") || key.hasSuffix(".zip") {
                     metas.append(BackupMeta(name: (key as NSString).lastPathComponent, source: "s3"))
                 }
             }

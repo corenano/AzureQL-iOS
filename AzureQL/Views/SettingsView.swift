@@ -125,7 +125,7 @@ struct UserSettingsView: View {
             newPassword = ""
             confirmPassword = ""
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 }
@@ -186,7 +186,7 @@ struct TwoFactorView: View {
             initInfo = try await api.twoFactorInit()
             errorText = nil
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 
@@ -198,7 +198,7 @@ struct TwoFactorView: View {
             info = try? await api.userInfo()
             errorText = nil
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 
@@ -210,7 +210,7 @@ struct TwoFactorView: View {
             info = try? await api.userInfo()
             errorText = nil
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 }
@@ -248,7 +248,7 @@ struct LoginLogsView: View {
             do {
                 logs = try await api.loginLogs()
             } catch {
-                errorText = error.localizedDescription
+                if !error.isCancellation { errorText = error.localizedDescription }
             }
         }
     }
@@ -292,7 +292,7 @@ struct NotificationSettingsView: View {
             do {
                 config = try await api.notificationConfig()
             } catch {
-                errorText = error.localizedDescription
+                if !error.isCancellation { errorText = error.localizedDescription }
             }
             isLoading = false
         }
@@ -457,7 +457,7 @@ struct NotificationSettingsView: View {
             message = "已保存"
             errorText = nil
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 }
@@ -495,7 +495,7 @@ struct NotifyTestView: View {
             message = "发送成功"
             errorText = nil
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 }
@@ -546,7 +546,7 @@ struct SystemConfigView: View {
             do {
                 config = try await api.systemConfig()
             } catch {
-                errorText = error.localizedDescription
+                if !error.isCancellation { errorText = error.localizedDescription }
             }
             isLoading = false
         }
@@ -576,7 +576,7 @@ struct SystemConfigView: View {
             message = "已保存"
             errorText = nil
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 }
@@ -621,7 +621,7 @@ struct CommandView: View {
             output = try await api.runCommand(command)
             errorText = nil
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 }

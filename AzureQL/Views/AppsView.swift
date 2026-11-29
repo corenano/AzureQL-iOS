@@ -65,7 +65,7 @@ struct AppsView: View {
             apps = try await api.listApps().dedupedByID
             errorText = nil
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 
@@ -78,7 +78,7 @@ struct AppsView: View {
             let idSet = Set(ids)
             apps.removeAll { idSet.contains($0.id) }
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 
@@ -88,7 +88,7 @@ struct AppsView: View {
             try await op(api)
             await load()
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 }
@@ -132,7 +132,7 @@ struct AppDetailView: View {
                             showSecret = true
                             await onChanged()
                         } catch {
-                            errorText = error.localizedDescription
+                            if !error.isCancellation { errorText = error.localizedDescription }
                         }
                     }
                 }
@@ -222,7 +222,7 @@ struct AppEditView: View {
                 dismiss()
             }
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 }

@@ -122,7 +122,7 @@ struct ScriptsView: View {
             showNew = false
             await load()
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 
@@ -134,7 +134,7 @@ struct ScriptsView: View {
             roots = try await api.listScripts()
             errorText = nil
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 }
@@ -194,7 +194,7 @@ struct ScriptNodeRow: View {
         do {
             _ = try await api.runScript(ScriptRefPayload(filename: node.filename, path: node.path))
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 
@@ -204,7 +204,7 @@ struct ScriptNodeRow: View {
             try await api.deleteScript(ScriptRefPayload(filename: node.filename, path: node.path))
             onChanged()
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 
@@ -214,7 +214,7 @@ struct ScriptNodeRow: View {
             try await api.renameScript(ScriptRenamePayload(filename: node.filename, path: node.path, newFilename: newName))
             onChanged()
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 }
@@ -340,7 +340,7 @@ struct ScriptEditorView: View {
             }
             errorText = nil
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 
@@ -357,7 +357,7 @@ struct ScriptEditorView: View {
             }
             errorText = nil
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 
@@ -366,7 +366,7 @@ struct ScriptEditorView: View {
         do {
             _ = try await api.runScript(ScriptRefPayload(filename: node.filename, path: node.path))
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 }
@@ -447,7 +447,7 @@ struct ScriptHistoryView: View {
             currentHash = list.currentHash
             errorText = nil
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 
@@ -456,7 +456,7 @@ struct ScriptHistoryView: View {
         do {
             detail = try await api.scriptHistoryDetail(filename: node.filename, path: node.path, id: v.id)
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 
@@ -468,7 +468,7 @@ struct ScriptHistoryView: View {
             if let c = r.content { onRestore(c) }
             dismiss()
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 

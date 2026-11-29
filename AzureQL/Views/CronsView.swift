@@ -31,7 +31,7 @@ struct CronsView: View {
                 List(selection: $selection) {
                     ForEach(filtered) { cron in
                         NavigationLink {
-                            CronDetailView(cron: cron)
+                            CronDetailView(cron: cron) { await load() }
                         } label: {
                             CronRow(cron: cron)
                         }
@@ -134,7 +134,7 @@ struct CronsView: View {
             if let pid = appState.currentProfileID { CacheStore.save(crons, profileID: pid, key: "crons") }
             errorText = nil
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 
@@ -149,7 +149,7 @@ struct CronsView: View {
             selection.subtract(idSet)
             if let pid = appState.currentProfileID { CacheStore.save(crons, profileID: pid, key: "crons") }
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 
@@ -159,7 +159,7 @@ struct CronsView: View {
             try await op(api)
             await load()
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 }
@@ -174,6 +174,7 @@ struct CronRow: View {
                 }
                 Text(cron.name.isEmpty ? cron.command : cron.name)
                     .font(.subheadline.weight(.medium))
+                    .foregroundColor(cron.isEnabled ? .primary : .secondary)
                     .lineLimit(1)
                 Spacer()
                 Text(cron.statusText)
@@ -195,6 +196,9 @@ struct CronRow: View {
             }
         }
         .padding(.vertical, 2)
+        // Disabled tasks are dimmed as a whole so they stand apart from
+        // enabled ones at a glance.
+        .opacity(cron.isEnabled ? 1 : 0.55)
     }
     private var statusColor: Color {
         switch cron.status {
@@ -207,8 +211,15 @@ struct CronRow: View {
 
 struct CronDetailView: View {
     @EnvironmentObject var appState: AppState
-    var cron: CronItem
+    @State var cron: CronItem
+    var onChanged: () async -> Void = {}
     @State private var errorText: String? = nil
+    @State private var isWorking = false
+
+    init(cron: CronItem, onChanged: @escaping () async -> Void = {}) {
+        _cron = State(initialValue: cron)
+        self.onChanged = onChanged
+    }
 
     var body: some View {
         List {
@@ -230,19 +241,19 @@ struct CronDetailView: View {
             }
             Section("操作") {
                 if cron.isRunning {
-                    Button("停止", role: .destructive) { Task { await act { try await $0.stopCrons([cron.id]) } } }
+                    Button("停止", role: .destructive) { Task { await act({ try await $0.stopCrons([cron.id]) }, apply: { cron.status = 1 }) } }
                 } else {
-                    Button("立即运行") { Task { await act { try await $0.runCrons([cron.id]) } } }
+                    Button("立即运行") { Task { await act({ try await $0.runCrons([cron.id]) }, apply: { cron.status = 0 }) } }
                 }
                 if cron.isEnabled {
-                    Button("禁用") { Task { await act { try await $0.disableCrons([cron.id]) } } }
+                    Button("禁用") { Task { await act({ try await $0.disableCrons([cron.id]) }, apply: { cron.status = 5; cron.isDisabled = 1 }) } }
                 } else {
-                    Button("启用") { Task { await act { try await $0.enableCrons([cron.id]) } } }
+                    Button("启用") { Task { await act({ try await $0.enableCrons([cron.id]) }, apply: { cron.status = 1; cron.isDisabled = 0 }) } }
                 }
                 if cron.isPinned == 1 {
-                    Button("取消置顶") { Task { await act { try await $0.unpinCrons([cron.id]) } } }
+                    Button("取消置顶") { Task { await act({ try await $0.unpinCrons([cron.id]) }, apply: { cron.isPinned = 0 }) } }
                 } else {
-                    Button("置顶") { Task { await act { try await $0.pinCrons([cron.id]) } } }
+                    Button("置顶") { Task { await act({ try await $0.pinCrons([cron.id]) }, apply: { cron.isPinned = 1 }) } }
                 }
             }
             Section {
@@ -258,11 +269,24 @@ struct CronDetailView: View {
             }
         }
         .navigationTitle(cron.name.isEmpty ? "任务详情" : cron.name)
+        .disabled(isWorking)
     }
 
-    private func act(_ op: (APIClient) async throws -> Void) async {
+    /// Run the action, then update the local copy immediately so the page
+    /// reflects the change without going back to the list, and ask the list
+    /// to refresh in the background.
+    private func act(_ op: (APIClient) async throws -> Void, apply: () -> Void) async {
         guard let api = appState.api else { return }
-        do { try await op(api) } catch { errorText = error.localizedDescription }
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            try await op(api)
+            apply()
+            errorText = nil
+            await onChanged()
+        } catch {
+            if !error.isCancellation { errorText = error.localizedDescription }
+        }
     }
 }
 
@@ -341,7 +365,7 @@ struct CronEditView: View {
             await onSaved()
             dismiss()
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 }

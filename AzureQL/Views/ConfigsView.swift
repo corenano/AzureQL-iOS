@@ -47,7 +47,7 @@ struct ConfigsView: View {
             errorText = nil
         } catch {
             files = fallbackFiles
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 }
@@ -96,7 +96,7 @@ struct ConfigEditorView: View {
             original = content
             errorText = nil
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 
@@ -109,7 +109,7 @@ struct ConfigEditorView: View {
             original = content
             errorText = nil
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 }

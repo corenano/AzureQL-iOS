@@ -129,7 +129,7 @@ struct DependenciesView: View {
             showAdd = false
             await load()
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 
@@ -146,7 +146,7 @@ struct DependenciesView: View {
             if let pid = appState.currentProfileID { CacheStore.save(deps, profileID: pid, key: "dependencies-\(typeFilter)") }
             errorText = nil
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 
@@ -160,7 +160,7 @@ struct DependenciesView: View {
             deps.removeAll { idSet.contains($0.id) }
             if let pid = appState.currentProfileID { CacheStore.save(deps, profileID: pid, key: "dependencies-\(typeFilter)") }
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 
@@ -170,7 +170,7 @@ struct DependenciesView: View {
             try await op(api)
             await load()
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 }

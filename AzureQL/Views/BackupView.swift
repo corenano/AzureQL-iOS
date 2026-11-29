@@ -120,7 +120,7 @@ struct BackupView: View {
             if isWorking { ProgressView() }
         }
         .onAppear { refreshLocal() }
-        .fileImporter(isPresented: $showImportPicker, allowedContentTypes: [.zip, .data]) { result in
+        .fileImporter(isPresented: $showImportPicker, allowedContentTypes: [.gzip, .zip, .data]) { result in
             if case .success(let url) = result {
                 Task { await importFile(url) }
             }
@@ -134,7 +134,7 @@ struct BackupView: View {
     private func backupName() -> String {
         let f = DateFormatter()
         f.dateFormat = "yyyyMMdd-HHmmss"
-        return "qinglong-backup-\(f.string(from: Date())).zip"
+        return "qinglong-backup-\(f.string(from: Date())).tgz"
     }
 
     private func webdavClient() -> WebDAVClient {
@@ -178,7 +178,7 @@ struct BackupView: View {
             }
             errorText = nil
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 
@@ -191,7 +191,7 @@ struct BackupView: View {
             }
             errorText = nil
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 
@@ -202,10 +202,11 @@ struct BackupView: View {
         do {
             let data = try LocalBackupStore.read(name: b.name)
             try await api.importData(data, filename: b.name)
-            message = "已从 \(b.name) 恢复"
+            await api.reloadData()
+            message = "已从 \(b.name) 恢复，面板正在重启，稍后重新进入"
             errorText = nil
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 
@@ -221,10 +222,11 @@ struct BackupView: View {
                 data = try await s3Client().download(filename: b.name)
             }
             try await api.importData(data, filename: b.name)
-            message = "已从 \(b.name) 恢复"
+            await api.reloadData()
+            message = "已从 \(b.name) 恢复，面板正在重启，稍后重新进入"
             errorText = nil
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 
@@ -237,7 +239,7 @@ struct BackupView: View {
             }
             await listRemote()
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 
@@ -250,10 +252,11 @@ struct BackupView: View {
         do {
             let data = try Data(contentsOf: url)
             try await api.importData(data, filename: url.lastPathComponent)
-            message = "已从文件恢复"
+            await api.reloadData()
+            message = "已从文件恢复，面板正在重启，稍后重新进入"
             errorText = nil
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 }

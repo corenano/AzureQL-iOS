@@ -39,7 +39,7 @@ struct LogsView: View {
             roots = try await api.listLogs()
             errorText = nil
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 }

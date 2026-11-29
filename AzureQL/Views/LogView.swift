@@ -72,7 +72,7 @@ struct LogView: View {
             text = try await loader()
             errorText = nil
         } catch {
-            errorText = error.localizedDescription
+            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 }
