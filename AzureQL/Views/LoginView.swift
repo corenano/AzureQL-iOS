@@ -99,7 +99,6 @@ struct ServerSetupView: View {
     var isFirstRun: Bool
 
     @State private var editing: ServerProfile? = nil
-    @State private var showEditor = false
 
     var body: some View {
         NavigationStack {
@@ -134,7 +133,6 @@ struct ServerSetupView: View {
                         } label: { Label("删除", systemImage: "trash") }
                         Button {
                             editing = p
-                            showEditor = true
                         } label: { Label("编辑", systemImage: "pencil") }
                     }
                 }
@@ -144,7 +142,6 @@ struct ServerSetupView: View {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
                         editing = ServerProfile()
-                        showEditor = true
                     } label: { Image(systemName: "plus") }
                 }
                 if !isFirstRun {
@@ -153,12 +150,10 @@ struct ServerSetupView: View {
                     }
                 }
             }
-            .sheet(isPresented: $showEditor) {
-                if let e = editing {
-                    ProfileEditorView(profile: e, isNew: !appState.profiles.contains { $0.id == e.id }) { saved in
-                        if saved && isFirstRun {
-                            Task { await appState.attemptLogin() }
-                        }
+            .sheet(item: $editing) { e in
+                ProfileEditorView(profile: e, isNew: !appState.profiles.contains { $0.id == e.id }) { saved in
+                    if saved && isFirstRun {
+                        Task { await appState.attemptLogin() }
                     }
                 }
             }
