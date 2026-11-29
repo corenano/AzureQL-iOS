@@ -388,6 +388,25 @@ final class APIClient {
     func pinCrons(_ ids: [Int]) async throws { let _: EmptyData = try await request(path: "/crons/pin", method: "PUT", jsonBody: ids) }
     func unpinCrons(_ ids: [Int]) async throws { let _: EmptyData = try await request(path: "/crons/unpin", method: "PUT", jsonBody: ids) }
     func cronLog(_ id: Int) async throws -> String { try await request(path: "/crons/\(id)/log") }
+    func cronDetail(_ id: Int) async throws -> CronItem { try await request(path: "/crons/detail", query: ["id": String(id)]) }
+
+    /// Chunked cron log read (the web follow protocol): the first call
+    /// (no offset) returns the tail plus a cursor; later calls pass
+    /// offset/cursor/previousPath and receive only the new bytes, with
+    /// `status` telling whether the task is still running. Older panels
+    /// return the whole log as a plain string instead.
+    func cronLogChunk(_ id: Int, offset: Int? = nil, cursor: String? = nil, previousPath: String? = nil) async throws -> LogChunk {
+        var q: [String: String] = ["follow": "true"]
+        if let offset { q["offset"] = String(offset) }
+        if let cursor { q["cursor"] = cursor }
+        if let previousPath { q["previousPath"] = previousPath }
+        if let chunk: LogChunk = try? await request(path: "/crons/\(id)/log", query: q) {
+            return chunk
+        }
+        if Task.isCancelled { throw CancellationError() }
+        let text: String = try await request(path: "/crons/\(id)/log")
+        return LogChunk(fullContent: text)
+    }
     func listCronViews() async throws -> [CronView] { try await requestList(path: "/crons/views") }
     func createCronView(_ v: CronView) async throws { let _: EmptyData = try await request(path: "/crons/views", method: "POST", jsonBody: v) }
     func deleteCronView(_ id: Int) async throws { let _: EmptyData = try await request(path: "/crons/views", method: "DELETE", jsonBody: [id]) }

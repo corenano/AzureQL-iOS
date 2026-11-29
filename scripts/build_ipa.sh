@@ -23,6 +23,19 @@ xcodebuild archive \
   CODE_SIGNING_REQUIRED=NO
 
 APP="build/AzureQL.xcarchive/Products/Applications/AzureQL.app"
+echo "=== Generating loose icon PNGs (LiveContainer & co. read CFBundleIconFiles) ==="
+gen_icon() { sips -z "$2" "$2" "$ICON" --out "$APP/$1" >/dev/null; }
+gen_icon "AppIcon20x20@2x.png" 40
+gen_icon "AppIcon20x20@3x.png" 60
+gen_icon "AppIcon29x29@2x.png" 58
+gen_icon "AppIcon29x29@3x.png" 87
+gen_icon "AppIcon40x40@2x.png" 80
+gen_icon "AppIcon40x40@3x.png" 120
+gen_icon "AppIcon60x60@2x.png" 120
+gen_icon "AppIcon60x60@3x.png" 180
+gen_icon "AppIcon76x76@2x~ipad.png" 152
+gen_icon "AppIcon83.5x83.5@2x~ipad.png" 167
+
 echo "=== Signing with ldid ==="
 ldid -SConfig/AzureQL.entitlements "$APP/AzureQL"
 

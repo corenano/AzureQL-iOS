@@ -78,7 +78,11 @@ struct DashboardView: View {
                 .onChange(of: trendDays) { _ in Task { await loadTrend() } }
             }
             if trend.isEmpty {
-                Text("暂无数据").foregroundColor(.secondary).frame(height: 120)
+                if isLoading {
+                    ProgressView().frame(height: 120)
+                } else {
+                    Text("暂无数据").foregroundColor(.secondary).frame(height: 120)
+                }
             } else {
                 Chart(trend) { p in
                     BarMark(x: .value("日期", shortDate(p.date)), y: .value("成功", p.success))
@@ -221,23 +225,36 @@ struct DashboardView: View {
         isLoading = true
         defer { isLoading = false }
         errorText = nil
+        // Load concurrently: the old sequential chain often got cancelled
+        // by a tab switch before reaching the trend request, leaving the
+        // chart blank.
+        func opt<T>(_ op: @escaping () async throws -> T) async -> T? { try? await op() }
+        async let trendR = opt { try await api.dashboardTrend(days: trendDays) }
+        async let runtimeR = opt { try await api.dashboardRuntime() }
+        async let systemR = opt { try await api.dashboardSystem() }
+        async let topTimeR = opt { try await api.dashboardTopTime() }
+        async let topCountR = opt { try await api.dashboardTopCount() }
+        async let labelsR = opt { try await api.dashboardLabels() }
+        async let infoR = opt { try await api.systemInfo() }
         do {
             overview = try await api.dashboardOverview()
-            runtime = try? await api.dashboardRuntime()
-            systemRuntime = try? await api.dashboardSystem()
-            topTime = (try? await api.dashboardTopTime()) ?? []
-            topCount = (try? await api.dashboardTopCount()) ?? []
-            labels = (try? await api.dashboardLabels()) ?? []
-            systemInfo = try? await api.systemInfo()
-            await loadTrend()
         } catch {
             if !error.isCancellation { errorText = error.localizedDescription }
         }
+        if let v = await trendR { trend = v }
+        runtime = await runtimeR ?? runtime
+        systemRuntime = await systemR ?? systemRuntime
+        if let v = await topTimeR { topTime = v }
+        if let v = await topCountR { topCount = v }
+        if let v = await labelsR { labels = v }
+        systemInfo = await infoR ?? systemInfo
     }
 
     private func loadTrend() async {
         guard let api = appState.api else { return }
-        trend = (try? await api.dashboardTrend(days: trendDays)) ?? []
+        // Keep the previous data on failure/cancellation instead of
+        // blanking the chart.
+        if let v = try? await api.dashboardTrend(days: trendDays) { trend = v }
     }
 }
 

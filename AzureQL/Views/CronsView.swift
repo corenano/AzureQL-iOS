@@ -273,10 +273,14 @@ struct CronDetailView: View {
             }
             Section {
                 NavigationLink("查看日志") {
-                    LogView(title: "任务日志") {
+                    LogView(title: "任务日志", chunkLoader: { offset, cursor, prev in
                         guard let api = appState.api else { throw APIError.notLoggedIn }
-                        return try await api.cronLog(cron.id)
-                    }
+                        return try await api.cronLogChunk(cron.id, offset: offset, cursor: cursor, previousPath: prev)
+                    }, stillRunning: {
+                        guard let api = appState.api else { return false }
+                        let detail = try? await api.cronDetail(cron.id)
+                        return detail?.isRunning ?? cron.isRunning
+                    })
                 }
             }
             if let errorText {

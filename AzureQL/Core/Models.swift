@@ -663,6 +663,47 @@ extension LogNode {
     }
 }
 
+/// One chunk of a (possibly still growing) log file. New panels return
+/// this object from /crons/:id/log with a cursor for incremental follow
+/// reads (see back/shared/logReader.ts); older panels return the whole
+/// log as a plain string, wrapped client-side with `fullContent = true`.
+struct LogChunk: Decodable {
+    var content: String = ""
+    var status: String? = nil        // "running" / "completed" / "notFound" / "ignored"
+    var offset: Int = 0
+    var nextOffset: Int = 0
+    var total: Int = 0
+    var truncated: Bool = false
+    var cursor: String? = nil
+    var reset: Bool = false
+    var logPath: String? = nil
+    var fullContent: Bool = false    // client-side only, not decoded
+
+    enum CodingKeys: String, CodingKey {
+        case content, status, offset, nextOffset, total, truncated, cursor, reset, logPath
+    }
+}
+
+extension LogChunk {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        content = c.flexString(.content) ?? ""
+        status = c.flexString(.status)
+        offset = c.flexInt(.offset) ?? 0
+        nextOffset = c.flexInt(.nextOffset) ?? 0
+        total = c.flexInt(.total) ?? 0
+        truncated = c.flexBool(.truncated) ?? false
+        cursor = c.flexString(.cursor)
+        reset = c.flexBool(.reset) ?? false
+        logPath = c.flexString(.logPath)
+    }
+
+    init(fullContent text: String) {
+        content = text
+        fullContent = true
+    }
+}
+
 // MARK: - System
 
 struct SystemInfo: Decodable {
