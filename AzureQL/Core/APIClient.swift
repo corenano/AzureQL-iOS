@@ -143,6 +143,11 @@ final class APIClient {
     // MARK: - Core request plumbing
 
     private func perform<T: Decodable>(url: URL, method: String, body: Data?, authorized: Bool) async throws -> T {
+        let data = try await performData(url: url, method: method, body: body, authorized: authorized)
+        return try decodeEnvelope(data)
+    }
+
+    private func performData(url: URL, method: String, body: Data?, authorized: Bool) async throws -> Data {
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -167,14 +172,36 @@ final class APIClient {
             req.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization")
             do {
                 let (d2, _) = try await session.data(for: req)
-                return try decodeEnvelope(d2)
-            } catch let e as APIError {
-                throw e
+                return d2
             } catch {
                 throw APIError.network(error.localizedDescription)
             }
         }
-        return try decodeEnvelope(data)
+        return data
+    }
+
+    private struct CodeProbe: Decodable {
+        var code: Int
+        var message: String?
+    }
+
+    /// Decode a list response that may be a bare array (data: [...]) or a
+    /// paged wrapper (data: { data: [...], total: n }) depending on endpoint
+    /// and panel version.
+    private func decodeList<T: Decodable>(_ data: Data) throws -> [T] {
+        let decoder = JSONDecoder()
+        if let env = try? decoder.decode(APIEnvelope<[T]>.self, from: data) {
+            if env.code != 200 { throw APIError.server(code: env.code, message: env.message ?? "") }
+            if let d = env.data { return d }
+        }
+        if let env = try? decoder.decode(APIEnvelope<PagedList<T>>.self, from: data) {
+            if env.code != 200 { throw APIError.server(code: env.code, message: env.message ?? "") }
+            if let d = env.data { return d.data }
+        }
+        if let probe = try? decoder.decode(CodeProbe.self, from: data), probe.code != 200 {
+            throw APIError.server(code: probe.code, message: probe.message ?? "")
+        }
+        throw APIError.decoding("list shape mismatch")
     }
 
     private func decodeEnvelope<T: Decodable>(_ data: Data) throws -> T {
@@ -228,6 +255,27 @@ final class APIClient {
         return try await perform(url: url, method: method, body: bodyData, authorized: true)
     }
 
+    /// List request tolerant of bare-array and paged-wrapper shapes.
+    func requestList<T: Decodable>(path: String, query: [String: String] = [:]) async throws -> [T] {
+        guard let base = baseURL else { throw APIError.invalidURL }
+        var comps = URLComponents(url: base.appendingPathComponent(apiPrefix + path), resolvingAgainstBaseURL: false)!
+        if !query.isEmpty {
+            comps.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
+        }
+        guard let url = comps.url else { throw APIError.invalidURL }
+        let data = try await performData(url: url, method: "GET", body: nil, authorized: true)
+        return try decodeList(data)
+    }
+
+    func panelRequestList<T: Decodable>(path: String, query: [String: String] = [:]) async throws -> [T] {
+        guard let base = baseURL else { throw APIError.invalidURL }
+        var comps = URLComponents(url: base.appendingPathComponent("/api" + path), resolvingAgainstBaseURL: false)!
+        if !query.isEmpty { comps.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) } }
+        guard let url = comps.url else { throw APIError.invalidURL }
+        let data = try await performData(url: url, method: "GET", body: nil, authorized: true)
+        return try decodeList(data)
+    }
+
     /// Panel-only request (/api) regardless of auth mode (apps, dashboard, user).
     func panelRequest<T: Decodable>(path: String, method: String = "GET", query: [String: String] = [:]) async throws -> T {
         guard let base = baseURL else { throw APIError.invalidURL }
@@ -247,8 +295,7 @@ final class APIClient {
     // MARK: - Crons
 
     func listCrons(search: String = "") async throws -> [CronItem] {
-        let paged: PagedList<CronItem> = try await request(path: "/crons", query: search.isEmpty ? [:] : ["searchValue": search])
-        return paged.data
+        try await requestList(path: "/crons", query: search.isEmpty ? [:] : ["searchValue": search])
     }
     func createCron(_ p: CronPayload) async throws -> CronItem { try await request(path: "/crons", method: "POST", jsonBody: p) }
     func updateCron(_ p: CronPayload) async throws -> CronItem { try await request(path: "/crons", method: "PUT", jsonBody: p) }
@@ -260,14 +307,14 @@ final class APIClient {
     func pinCrons(_ ids: [Int]) async throws { let _: EmptyData = try await request(path: "/crons/pin", method: "PUT", jsonBody: ids) }
     func unpinCrons(_ ids: [Int]) async throws { let _: EmptyData = try await request(path: "/crons/unpin", method: "PUT", jsonBody: ids) }
     func cronLog(_ id: Int) async throws -> String { try await request(path: "/crons/\(id)/log") }
-    func listCronViews() async throws -> [CronView] { try await request(path: "/crons/views") }
+    func listCronViews() async throws -> [CronView] { try await requestList(path: "/crons/views") }
     func createCronView(_ v: CronView) async throws { let _: EmptyData = try await request(path: "/crons/views", method: "POST", jsonBody: v) }
     func deleteCronView(_ id: Int) async throws { let _: EmptyData = try await request(path: "/crons/views", method: "DELETE", jsonBody: [id]) }
 
     // MARK: - Envs
 
     func listEnvs(search: String = "") async throws -> [EnvItem] {
-        try await request(path: "/envs", query: search.isEmpty ? [:] : ["searchValue": search])
+        try await requestList(path: "/envs", query: search.isEmpty ? [:] : ["searchValue": search])
     }
     func createEnvs(_ items: [EnvPayload]) async throws { let _: EmptyData = try await request(path: "/envs", method: "POST", jsonBody: items) }
     func updateEnv(_ p: EnvPayload) async throws { let _: EmptyData = try await request(path: "/envs", method: "PUT", jsonBody: p) }
@@ -282,8 +329,7 @@ final class APIClient {
     // MARK: - Subscriptions
 
     func listSubscriptions() async throws -> [SubscriptionItem] {
-        let paged: PagedList<SubscriptionItem> = try await request(path: "/subscriptions")
-        return paged.data
+        try await requestList(path: "/subscriptions")
     }
     func createSubscription(_ p: SubscriptionPayload) async throws { let _: EmptyData = try await request(path: "/subscriptions", method: "POST", jsonBody: p) }
     func updateSubscription(_ p: SubscriptionPayload) async throws { let _: EmptyData = try await request(path: "/subscriptions", method: "PUT", jsonBody: p) }
@@ -296,7 +342,7 @@ final class APIClient {
 
     // MARK: - Scripts
 
-    func listScripts() async throws -> [ScriptNode] { try await request(path: "/scripts") }
+    func listScripts() async throws -> [ScriptNode] { try await requestList(path: "/scripts") }
     func scriptContent(filename: String, path: String) async throws -> String {
         try await request(path: "/scripts/\(filename.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? filename)",
                           query: path.isEmpty ? [:] : ["path": path])
@@ -313,8 +359,7 @@ final class APIClient {
         var q: [String: String] = [:]
         if let t = type { q["type"] = String(t) }
         if !search.isEmpty { q["searchValue"] = search }
-        let paged: PagedList<DependencyItem> = try await request(path: "/dependencies", query: q)
-        return paged.data
+        return try await requestList(path: "/dependencies", query: q)
     }
     func createDependencies(_ items: [DependencyPayload]) async throws { let _: EmptyData = try await request(path: "/dependencies", method: "POST", jsonBody: items) }
     func deleteDependencies(_ ids: [Int]) async throws { let _: EmptyData = try await request(path: "/dependencies", method: "DELETE", jsonBody: ids) }
@@ -324,7 +369,7 @@ final class APIClient {
 
     // MARK: - Configs
 
-    func listConfigs() async throws -> [String] { try await request(path: "/configs") }
+    func listConfigs() async throws -> [String] { try await requestList(path: "/configs") }
     func configContent(_ name: String) async throws -> String {
         try await request(path: "/configs/\(name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name)")
     }
@@ -332,7 +377,7 @@ final class APIClient {
 
     // MARK: - Logs
 
-    func listLogs() async throws -> [LogNode] { try await request(path: "/logs") }
+    func listLogs() async throws -> [LogNode] { try await requestList(path: "/logs") }
     func logContent(_ path: String) async throws -> String {
         let encoded = path.split(separator: "/").map { $0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String($0) }.joined(separator: "/")
         return try await request(path: "/logs/\(encoded)")
@@ -357,12 +402,12 @@ final class APIClient {
     // MARK: - Dashboard (panel)
 
     func dashboardOverview() async throws -> DashboardOverview { try await panelRequest(path: "/dashboard/overview") }
-    func dashboardTrend(days: Int = 7) async throws -> [TrendPoint] { try await panelRequest(path: "/dashboard/trend", query: ["days": String(days)]) }
-    func dashboardTopTime() async throws -> [TopTask] { try await panelRequest(path: "/dashboard/top-time") }
-    func dashboardTopCount() async throws -> [TopTask] { try await panelRequest(path: "/dashboard/top-count") }
+    func dashboardTrend(days: Int = 7) async throws -> [TrendPoint] { try await panelRequestList(path: "/dashboard/trend", query: ["days": String(days)]) }
+    func dashboardTopTime() async throws -> [TopTask] { try await panelRequestList(path: "/dashboard/top-time") }
+    func dashboardTopCount() async throws -> [TopTask] { try await panelRequestList(path: "/dashboard/top-count") }
     func dashboardRuntime() async throws -> RuntimeInfo { try await panelRequest(path: "/dashboard/runtime") }
-    func dashboardLabels() async throws -> [LabelStat] { try await panelRequest(path: "/dashboard/labels") }
-    func dashboardSystem() async throws -> RuntimeInfo { try await panelRequest(path: "/dashboard/system") }
+    func dashboardLabels() async throws -> [LabelStat] { try await panelRequestList(path: "/dashboard/labels") }
+    func dashboardSystem() async throws -> SystemRuntime { try await panelRequest(path: "/dashboard/system") }
 
     // MARK: - User (panel)
 
@@ -371,7 +416,7 @@ final class APIClient {
         struct U: Encodable { var password: String }
         let _: EmptyData = try await panelRequest(path: "/user/update", method: "PUT", jsonBody: U(password: newPassword))
     }
-    func loginLogs() async throws -> [LoginLogItem] { try await panelRequest(path: "/user/login-log") }
+    func loginLogs() async throws -> [LoginLogItem] { try await panelRequestList(path: "/user/login-log") }
     func twoFactorInit() async throws -> TwoFactorInit { try await panelRequest(path: "/user/two-factor/init") }
     func twoFactorActive(code: String) async throws {
         struct C: Encodable { var code: String }
@@ -386,7 +431,7 @@ final class APIClient {
 
     // MARK: - Apps (panel)
 
-    func listApps() async throws -> [AppItem] { try await panelRequest(path: "/apps") }
+    func listApps() async throws -> [AppItem] { try await panelRequestList(path: "/apps") }
     func createApp(_ p: AppPayload) async throws -> AppItem { try await panelRequest(path: "/apps", method: "POST", jsonBody: p) }
     func updateApp(_ p: AppPayload) async throws { let _: EmptyData = try await panelRequest(path: "/apps", method: "PUT", jsonBody: p) }
     func deleteApps(_ ids: [Int]) async throws { let _: EmptyData = try await panelRequest(path: "/apps", method: "DELETE", jsonBody: ids) }

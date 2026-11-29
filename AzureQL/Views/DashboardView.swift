@@ -8,6 +8,7 @@ struct DashboardView: View {
     @State private var topTime: [TopTask] = []
     @State private var topCount: [TopTask] = []
     @State private var runtime: RuntimeInfo? = nil
+    @State private var systemRuntime: SystemRuntime? = nil
     @State private var labels: [LabelStat] = []
     @State private var systemInfo: SystemInfo? = nil
     @State private var errorText: String? = nil
@@ -51,14 +52,14 @@ struct DashboardView: View {
     private var overviewCards: some View {
         let cols = [GridItem(.flexible()), GridItem(.flexible())]
         return LazyVGrid(columns: cols, spacing: 12) {
-            StatCard(title: "定时任务", value: overview?.taskCount.map(String.init) ?? "-", icon: "clock")
-            StatCard(title: "运行中", value: overview?.runningCount.map(String.init) ?? "-", icon: "play.circle")
-            StatCard(title: "今日运行", value: overview?.todayRunCount.map(String.init) ?? "-", icon: "calendar")
-            StatCard(title: "今日成功", value: overview?.todaySuccessCount.map(String.init) ?? "-", icon: "checkmark.circle")
-            StatCard(title: "今日失败", value: overview?.todayFailCount.map(String.init) ?? "-", icon: "xmark.circle")
-            StatCard(title: "环境变量", value: overview?.envCount.map(String.init) ?? "-", icon: "list.bullet.rectangle")
-            StatCard(title: "订阅", value: overview?.subscriptionCount.map(String.init) ?? "-", icon: "arrow.triangle.2.circlepath")
-            StatCard(title: "脚本", value: overview?.scriptCount.map(String.init) ?? "-", icon: "doc.text")
+            StatCard(title: "定时任务", value: overview?.total.map(String.init) ?? "-", icon: "clock")
+            StatCard(title: "启用中", value: overview?.enabled.map(String.init) ?? "-", icon: "play.circle")
+            StatCard(title: "已禁用", value: overview?.disabled.map(String.init) ?? "-", icon: "pause.circle")
+            StatCard(title: "今日运行", value: overview?.todayRuns.map(String.init) ?? "-", icon: "calendar")
+            StatCard(title: "今日成功", value: overview?.todaySuccess.map(String.init) ?? "-", icon: "checkmark.circle")
+            StatCard(title: "今日失败", value: overview?.todayFail.map(String.init) ?? "-", icon: "xmark.circle")
+            StatCard(title: "成功率", value: overview?.successRate.map { "\($0)%" } ?? "-", icon: "percent")
+            StatCard(title: "平均耗时", value: formatDuration(overview?.avgTime.map { $0 / 1000 }), icon: "timer")
         }
     }
 
@@ -94,18 +95,48 @@ struct DashboardView: View {
 
     private var runtimeCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("系统资源").font(.headline)
+            Text("运行状态").font(.headline)
             if let r = runtime {
-                ResourceRow(title: "CPU", fraction: (r.cpuUsage ?? 0) / 100, text: String(format: "%.1f%%", r.cpuUsage ?? 0))
-                ResourceRow(title: "内存", fraction: frac(r.memoryUsed, r.memoryTotal),
-                            text: "\(formatBytes(r.memoryUsed)) / \(formatBytes(r.memoryTotal))")
-                ResourceRow(title: "磁盘", fraction: frac(r.diskUsed, r.diskTotal),
-                            text: "\(formatBytes(r.diskUsed)) / \(formatBytes(r.diskTotal))")
-                if let up = r.uptime {
-                    Text("已运行 \(formatDuration(up))").font(.caption).foregroundColor(.secondary)
+                HStack(spacing: 16) {
+                    Text("运行中 \(r.runningCount ?? r.running.count)").font(.subheadline)
+                    Text("排队 \(r.queuedCount ?? 0)").font(.subheadline)
+                }
+                ForEach(r.running) { t in
+                    HStack {
+                        Text(t.name).lineLimit(1)
+                        Spacer()
+                        Text(formatDuration(t.elapsed)).foregroundColor(.secondary)
+                    }
+                    .font(.subheadline)
+                }
+                if !r.idleTasks.isEmpty {
+                    Text("久未运行").font(.subheadline.bold()).padding(.top, 4)
+                    ForEach(r.idleTasks) { t in
+                        HStack {
+                            Text(t.name).lineLimit(1)
+                            Spacer()
+                            Text(t.lastRun ?? "-").foregroundColor(.secondary)
+                        }
+                        .font(.subheadline)
+                    }
                 }
             } else {
                 Text("暂无数据").foregroundColor(.secondary)
+            }
+            if let s = systemRuntime {
+                Divider().padding(.vertical, 2)
+                Text("系统资源").font(.headline)
+                if let heapUsed = s.heapUsed, let heapTotal = s.heapTotal, heapTotal > 0 {
+                    ResourceRow(title: "内存（堆）", fraction: min(max(heapUsed / heapTotal, 0), 1),
+                                text: "\(Int(heapUsed)) / \(Int(heapTotal)) MB")
+                }
+                if let load = s.loadAvg, !load.isEmpty {
+                    Text("负载：" + load.map { String(format: "%.2f", $0) }.joined(separator: " / "))
+                        .font(.caption).foregroundColor(.secondary)
+                }
+                if let up = s.uptime {
+                    Text("面板已运行 \(formatDuration(up))").font(.caption).foregroundColor(.secondary)
+                }
             }
         }
         .padding()
@@ -120,7 +151,7 @@ struct DashboardView: View {
                     HStack {
                         Text(t.name).lineLimit(1)
                         Spacer()
-                        Text(formatDuration(t.totalTime ?? t.avgTime)).foregroundColor(.secondary)
+                        Text(formatDuration(t.avgTime.map { $0 / 1000 })).foregroundColor(.secondary)
                     }
                     .font(.subheadline)
                 }
@@ -131,7 +162,7 @@ struct DashboardView: View {
                     HStack {
                         Text(t.name).lineLimit(1)
                         Spacer()
-                        Text("\(t.count ?? 0) 次").foregroundColor(.secondary)
+                        Text("\(t.runCount ?? 0) 次").foregroundColor(.secondary)
                     }
                     .font(.subheadline)
                 }
@@ -154,7 +185,7 @@ struct DashboardView: View {
                     HStack {
                         Text(l.label)
                         Spacer()
-                        Text("\(l.count)").foregroundColor(.secondary)
+                        Text("任务 \(l.count) · 今日 \(l.todayRuns)").foregroundColor(.secondary)
                     }
                     .font(.subheadline)
                 }
@@ -193,7 +224,7 @@ struct DashboardView: View {
         do {
             overview = try await api.dashboardOverview()
             runtime = try? await api.dashboardRuntime()
-            if runtime == nil { runtime = try? await api.dashboardSystem() }
+            systemRuntime = try? await api.dashboardSystem()
             topTime = (try? await api.dashboardTopTime()) ?? []
             topCount = (try? await api.dashboardTopCount()) ?? []
             labels = (try? await api.dashboardLabels()) ?? []

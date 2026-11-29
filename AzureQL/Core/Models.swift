@@ -38,6 +38,52 @@ struct EmptyData: Codable {}
 struct PagedList<T: Decodable>: Decodable {
     var data: [T]
     var total: Int?
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        data = (try? c.decodeIfPresent([T].self, forKey: .data)) ?? []
+        total = c.flexInt(.total)
+    }
+    enum CodingKeys: String, CodingKey { case data, total }
+}
+
+// MARK: - Tolerant decoding helpers
+// Qinglong returns nulls for many DB fields and sometimes encodes numbers or
+// label arrays as strings. These helpers accept number/string/null variants
+// so one odd field never fails the whole response.
+
+extension KeyedDecodingContainer {
+    func flexInt(_ key: Key) -> Int? {
+        if let v = try? decodeIfPresent(Int.self, forKey: key) { return v }
+        if let v = try? decodeIfPresent(Double.self, forKey: key) { return Int(v) }
+        if let v = try? decodeIfPresent(String.self, forKey: key) { return Int(v) }
+        return nil
+    }
+    func flexDouble(_ key: Key) -> Double? {
+        if let v = try? decodeIfPresent(Double.self, forKey: key) { return v }
+        if let v = try? decodeIfPresent(String.self, forKey: key) { return Double(v) }
+        return nil
+    }
+    func flexString(_ key: Key) -> String? {
+        if let v = try? decodeIfPresent(String.self, forKey: key) { return v }
+        if let v = try? decodeIfPresent(Int.self, forKey: key) { return String(v) }
+        if let v = try? decodeIfPresent(Double.self, forKey: key) { return String(v) }
+        return nil
+    }
+    func flexBool(_ key: Key) -> Bool? {
+        if let v = try? decodeIfPresent(Bool.self, forKey: key) { return v }
+        if let v = try? decodeIfPresent(Int.self, forKey: key) { return v != 0 }
+        return nil
+    }
+    func flexStringArray(_ key: Key) -> [String]? {
+        if let v = try? decodeIfPresent([String].self, forKey: key) { return v }
+        if let s = try? decodeIfPresent(String.self, forKey: key), !s.isEmpty {
+            if let d = s.data(using: .utf8),
+               let arr = try? JSONDecoder().decode([String].self, from: d) { return arr }
+            return [s]
+        }
+        return nil
+    }
 }
 
 // MARK: - Auth
@@ -93,6 +139,19 @@ struct ExtraSchedule: Codable, Hashable {
     var schedule: String = ""
 }
 
+extension ExtraSchedule {
+    init(from decoder: Decoder) throws {
+        struct Keyed: Decodable { var schedule: String? }
+        if let obj = try? Keyed(from: decoder) {
+            schedule = obj.schedule ?? ""
+        } else if let s = try? String(from: decoder) {
+            schedule = s
+        } else {
+            schedule = ""
+        }
+    }
+}
+
 struct CronItem: Codable, Identifiable, Hashable {
     var id: Int = 0
     var name: String = ""
@@ -136,6 +195,37 @@ struct CronItem: Codable, Identifiable, Hashable {
     }
 }
 
+extension CronItem {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.flexInt(.id) ?? 0
+        name = c.flexString(.name) ?? ""
+        command = c.flexString(.command) ?? ""
+        schedule = c.flexString(.schedule) ?? ""
+        status = c.flexInt(.status) ?? 1
+        labels = c.flexStringArray(.labels) ?? []
+        subID = c.flexInt(.subID)
+        taskBefore = c.flexString(.taskBefore) ?? ""
+        taskAfter = c.flexString(.taskAfter) ?? ""
+        pid = c.flexInt(.pid)
+        logPath = c.flexString(.logPath) ?? ""
+        lastRunningTime = c.flexDouble(.lastRunningTime)
+        lastExecutionTime = c.flexDouble(.lastExecutionTime)
+        isDisabled = c.flexInt(.isDisabled) ?? 0
+        isPinned = c.flexInt(.isPinned) ?? 0
+        createdAt = c.flexString(.createdAt)
+        updatedAt = c.flexString(.updatedAt)
+        if let arr = try? c.decodeIfPresent([ExtraSchedule].self, forKey: .extraSchedules) {
+            extraSchedules = arr
+        } else if let s = c.flexString(.extraSchedules), let d = s.data(using: .utf8),
+                  let arr = try? JSONDecoder().decode([ExtraSchedule].self, from: d) {
+            extraSchedules = arr
+        } else {
+            extraSchedules = []
+        }
+    }
+}
+
 struct CronPayload: Encodable {
     var id: Int?
     var name: String
@@ -159,9 +249,28 @@ struct CronViewFilter: Codable, Hashable {
     var value: String = ""
 }
 
+extension CronViewFilter {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        property = c.flexString(.property) ?? ""
+        operation = c.flexString(.operation) ?? "eq"
+        value = c.flexString(.value) ?? ""
+    }
+    enum CodingKeys: String, CodingKey { case property, operation, value }
+}
+
 struct CronViewSort: Codable, Hashable {
     var property: String = ""
     var type: String = "ASC"
+}
+
+extension CronViewSort {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        property = c.flexString(.property) ?? ""
+        type = c.flexString(.type) ?? "ASC"
+    }
+    enum CodingKeys: String, CodingKey { case property, type }
 }
 
 struct CronView: Codable, Identifiable, Hashable {
@@ -169,6 +278,26 @@ struct CronView: Codable, Identifiable, Hashable {
     var name: String = ""
     var filters: [CronViewFilter] = []
     var sorts: [CronViewSort] = []
+
+    enum CodingKeys: String, CodingKey { case id, name, filters, sorts }
+}
+
+extension CronView {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.flexInt(.id) ?? 0
+        name = c.flexString(.name) ?? ""
+        if let v = try? c.decodeIfPresent([CronViewFilter].self, forKey: .filters) {
+            filters = v
+        } else if let s = c.flexString(.filters), let d = s.data(using: .utf8) {
+            filters = (try? JSONDecoder().decode([CronViewFilter].self, from: d)) ?? []
+        } else { filters = [] }
+        if let v = try? c.decodeIfPresent([CronViewSort].self, forKey: .sorts) {
+            sorts = v
+        } else if let s = c.flexString(.sorts), let d = s.data(using: .utf8) {
+            sorts = (try? JSONDecoder().decode([CronViewSort].self, from: d)) ?? []
+        } else { sorts = [] }
+    }
 }
 
 // MARK: - Env
@@ -178,12 +307,33 @@ struct EnvItem: Codable, Identifiable, Hashable {
     var name: String = ""
     var value: String = ""
     var remarks: String = ""
+    var labels: [String] = []
     var status: Int = 0              // 0 enabled, 1 disabled
     var isPinned: Int = 0
     var position: Double? = nil
     var createdAt: String? = nil
     var updatedAt: String? = nil
     var isEnabled: Bool { status == 0 }
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, value, remarks, labels, status, isPinned, position, createdAt, updatedAt
+    }
+}
+
+extension EnvItem {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.flexInt(.id) ?? 0
+        name = c.flexString(.name) ?? ""
+        value = c.flexString(.value) ?? ""
+        remarks = c.flexString(.remarks) ?? ""
+        labels = c.flexStringArray(.labels) ?? []
+        status = c.flexInt(.status) ?? 0
+        isPinned = c.flexInt(.isPinned) ?? 0
+        position = c.flexDouble(.position)
+        createdAt = c.flexString(.createdAt)
+        updatedAt = c.flexString(.updatedAt)
+    }
 }
 
 struct EnvPayload: Encodable {
@@ -191,6 +341,7 @@ struct EnvPayload: Encodable {
     var name: String
     var value: String
     var remarks: String
+    var labels: [String] = []
 }
 
 // MARK: - Subscription
@@ -198,6 +349,15 @@ struct EnvPayload: Encodable {
 struct IntervalSchedule: Codable, Hashable {
     var type: String = "days"        // days / hours / minutes / seconds
     var value: Int = 1
+}
+
+extension IntervalSchedule {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        type = c.flexString(.type) ?? "days"
+        value = c.flexInt(.value) ?? 1
+    }
+    enum CodingKeys: String, CodingKey { case type, value }
 }
 
 struct PullOption: Codable, Hashable {
@@ -249,6 +409,7 @@ struct SubscriptionItem: Codable, Identifiable, Hashable {
         case pullOption = "pull_option"
         case logPath = "log_path"
         case isDisabled = "is_disabled"
+        case isDisabledCamel = "isDisabled"
     }
 
     var isRunning: Bool { status == 0 }
@@ -259,6 +420,49 @@ struct SubscriptionItem: Codable, Identifiable, Hashable {
         case "private-repo": return "私有仓库"
         case "file": return "单文件"
         default: return type
+        }
+    }
+}
+
+extension SubscriptionItem {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.flexInt(.id) ?? 0
+        name = c.flexString(.name) ?? ""
+        url = c.flexString(.url) ?? ""
+        schedule = c.flexString(.schedule) ?? ""
+        scheduleType = c.flexString(.scheduleType) ?? "crontab"
+        type = c.flexString(.type) ?? "public-repo"
+        branch = c.flexString(.branch) ?? ""
+        whitelist = c.flexString(.whitelist) ?? ""
+        blacklist = c.flexString(.blacklist) ?? ""
+        dependences = c.flexString(.dependences) ?? ""
+        extensions = c.flexString(.extensions) ?? ""
+        subBefore = c.flexString(.subBefore) ?? ""
+        subAfter = c.flexString(.subAfter) ?? ""
+        status = c.flexInt(.status) ?? 1
+        pullType = c.flexString(.pullType)
+        pid = c.flexInt(.pid)
+        logPath = c.flexString(.logPath) ?? ""
+        isDisabled = c.flexInt(.isDisabled) ?? c.flexInt(.isDisabledCamel) ?? 0
+        alias = c.flexString(.alias) ?? ""
+        autoAddCron = c.flexBool(.autoAddCron)
+        autoDelCron = c.flexBool(.autoDelCron)
+        createdAt = c.flexString(.createdAt)
+        updatedAt = c.flexString(.updatedAt)
+        if let v = try? c.decodeIfPresent(IntervalSchedule.self, forKey: .intervalSchedule) {
+            intervalSchedule = v
+        } else if let s = c.flexString(.intervalSchedule), let d = s.data(using: .utf8) {
+            intervalSchedule = try? JSONDecoder().decode(IntervalSchedule.self, from: d)
+        } else {
+            intervalSchedule = nil
+        }
+        if let v = try? c.decodeIfPresent(PullOption.self, forKey: .pullOption) {
+            pullOption = v
+        } else if let s = c.flexString(.pullOption), let d = s.data(using: .utf8) {
+            pullOption = try? JSONDecoder().decode(PullOption.self, from: d)
+        } else {
+            pullOption = nil
         }
     }
 }
@@ -307,6 +511,19 @@ struct ScriptNode: Decodable, Identifiable, Hashable {
     var isDirectory: Bool { type == "directory" }
     var path: String { parent }
     var filename: String { title }
+
+    enum CodingKeys: String, CodingKey { case title, key, type, parent, children }
+}
+
+extension ScriptNode {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        title = c.flexString(.title) ?? ""
+        key = c.flexString(.key) ?? title
+        type = c.flexString(.type) ?? "file"
+        parent = c.flexString(.parent) ?? ""
+        children = try? c.decodeIfPresent([ScriptNode].self, forKey: .children)
+    }
 }
 
 struct ScriptSavePayload: Encodable {
@@ -338,6 +555,10 @@ struct DependencyItem: Codable, Identifiable, Hashable {
     var createdAt: String? = nil
     var updatedAt: String? = nil
 
+    enum CodingKeys: String, CodingKey {
+        case id, name, type, status, log, remark, createdAt, updatedAt
+    }
+
     var typeText: String {
         switch type {
         case 0: return "Node.js"
@@ -355,6 +576,20 @@ struct DependencyItem: Codable, Identifiable, Hashable {
         case 5: return "已卸载"
         default: return "未知"
         }
+    }
+}
+
+extension DependencyItem {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.flexInt(.id) ?? 0
+        name = c.flexString(.name) ?? ""
+        type = c.flexInt(.type) ?? 0
+        status = c.flexInt(.status) ?? 0
+        log = c.flexStringArray(.log)
+        remark = c.flexString(.remark) ?? ""
+        createdAt = c.flexString(.createdAt)
+        updatedAt = c.flexString(.updatedAt)
     }
 }
 
@@ -382,6 +617,19 @@ struct LogNode: Decodable, Identifiable, Hashable {
     var id: String { parent.isEmpty ? key : parent + "/" + key }
     var isDirectory: Bool { type == "directory" }
     var fullPath: String { parent.isEmpty ? key : parent + "/" + key }
+
+    enum CodingKeys: String, CodingKey { case title, key, type, parent, children }
+}
+
+extension LogNode {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        title = c.flexString(.title) ?? ""
+        key = c.flexString(.key) ?? title
+        type = c.flexString(.type) ?? "file"
+        parent = c.flexString(.parent) ?? ""
+        children = try? c.decodeIfPresent([LogNode].self, forKey: .children)
+    }
 }
 
 // MARK: - System
@@ -412,80 +660,202 @@ struct SystemConfig: Codable {
 }
 
 // MARK: - Dashboard
+// Shapes verified against Qinglong back/api/dashboard.ts.
 
 struct DashboardOverview: Decodable {
-    var taskCount: Int?
-    var runningCount: Int?
-    var todayRunCount: Int?
-    var todaySuccessCount: Int?
-    var todayFailCount: Int?
-    var envCount: Int?
-    var subscriptionCount: Int?
-    var scriptCount: Int?
-    var dependencyCount: Int?
-    var avgRunTime: Double?
-    var successRate: Double?
+    var total: Int?
+    var enabled: Int?
+    var disabled: Int?
+    var todayRuns: Int?
+    var todaySuccess: Int?
+    var todayFail: Int?
+    var todayStopped: Int?
+    var successRate: String?     // server sends a string like "85.0"
+    var avgTime: Double?
+    var serverNow: Double?
+    var sampledAt: Double?
+    var expiresAt: Double?
+
     enum CodingKeys: String, CodingKey {
-        case taskCount = "task_count"
-        case runningCount = "running_count"
-        case todayRunCount = "today_run_count"
-        case todaySuccessCount = "today_success_count"
-        case todayFailCount = "today_fail_count"
-        case envCount = "env_count"
-        case subscriptionCount = "subscription_count"
-        case scriptCount = "script_count"
-        case dependencyCount = "dependency_count"
-        case avgRunTime = "avg_run_time"
-        case successRate = "success_rate"
+        case total, enabled, disabled, todayRuns, todaySuccess, todayFail
+        case todayStopped, successRate, avgTime, serverNow, sampledAt, expiresAt
+    }
+}
+
+extension DashboardOverview {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        total = c.flexInt(.total)
+        enabled = c.flexInt(.enabled)
+        disabled = c.flexInt(.disabled)
+        todayRuns = c.flexInt(.todayRuns)
+        todaySuccess = c.flexInt(.todaySuccess)
+        todayFail = c.flexInt(.todayFail)
+        todayStopped = c.flexInt(.todayStopped)
+        successRate = c.flexString(.successRate)
+        avgTime = c.flexDouble(.avgTime)
+        serverNow = c.flexDouble(.serverNow)
+        sampledAt = c.flexDouble(.sampledAt)
+        expiresAt = c.flexDouble(.expiresAt)
     }
 }
 
 struct TrendPoint: Decodable, Identifiable {
     var date: String = ""
-    var count: Int = 0
+    var total: Int = 0
     var success: Int = 0
     var fail: Int = 0
     var id: String { date }
+
+    enum CodingKeys: String, CodingKey { case date, total, success, fail }
+}
+
+extension TrendPoint {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        date = c.flexString(.date) ?? ""
+        total = c.flexInt(.total) ?? 0
+        success = c.flexInt(.success) ?? 0
+        fail = c.flexInt(.fail) ?? 0
+    }
 }
 
 struct TopTask: Decodable, Identifiable {
-    var id: Int?
+    var rank: Int = 0
     var name: String = ""
-    var command: String?
-    var count: Int?
-    var totalTime: Double?
-    var avgTime: Double?
-    var uniqueID: String { "\(id ?? 0)-\(name)" }
+    var avgTime: Double? = nil
+    var maxTime: Double? = nil
+    var runCount: Int? = nil
+    var successRate: String? = nil
+    var id: String { "\(rank)-\(name)" }
+
     enum CodingKeys: String, CodingKey {
-        case id, name, command, count
-        case totalTime = "total_time"
-        case avgTime = "avg_time"
+        case rank, name, avgTime, maxTime, runCount, successRate
+    }
+}
+
+extension TopTask {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        rank = c.flexInt(.rank) ?? 0
+        name = c.flexString(.name) ?? ""
+        avgTime = c.flexDouble(.avgTime)
+        maxTime = c.flexDouble(.maxTime)
+        runCount = c.flexInt(.runCount)
+        successRate = c.flexString(.successRate)
+    }
+}
+
+struct RunningTask: Decodable, Identifiable {
+    var instanceId: Int?
+    var id: Int = 0
+    var name: String = ""
+    var pid: Int?
+    var elapsed: Double?
+    var logPath: String?
+
+    enum CodingKeys: String, CodingKey {
+        case instanceId, id, name, pid, elapsed, logPath
+    }
+}
+
+extension RunningTask {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        instanceId = c.flexInt(.instanceId)
+        id = c.flexInt(.id) ?? 0
+        name = c.flexString(.name) ?? ""
+        pid = c.flexInt(.pid)
+        elapsed = c.flexDouble(.elapsed)
+        logPath = c.flexString(.logPath)
+    }
+}
+
+struct IdleTask: Decodable, Identifiable {
+    var id: Int = 0
+    var name: String = ""
+    var lastRun: String?
+
+    enum CodingKeys: String, CodingKey { case id, name, lastRun }
+}
+
+extension IdleTask {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.flexInt(.id) ?? 0
+        name = c.flexString(.name) ?? ""
+        lastRun = c.flexString(.lastRun)
     }
 }
 
 struct RuntimeInfo: Decodable {
-    var uptime: Double?
-    var cpuUsage: Double?
-    var memoryTotal: Double?
-    var memoryUsed: Double?
-    var diskTotal: Double?
-    var diskUsed: Double?
-    var loadAverage: [Double]?
+    var runningCount: Int?
+    var queuedCount: Int?
+    var queuedTasks: Int?
+    var running: [RunningTask] = []
+    var idleTasks: [IdleTask] = []
+
     enum CodingKeys: String, CodingKey {
-        case uptime
-        case cpuUsage = "cpu_usage"
-        case memoryTotal = "memory_total"
-        case memoryUsed = "memory_used"
-        case diskTotal = "disk_total"
-        case diskUsed = "disk_used"
-        case loadAverage = "load_average"
+        case runningCount, queuedCount, queuedTasks, running, idleTasks
+    }
+}
+
+extension RuntimeInfo {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        runningCount = c.flexInt(.runningCount)
+        queuedCount = c.flexInt(.queuedCount)
+        queuedTasks = c.flexInt(.queuedTasks)
+        running = (try? c.decodeIfPresent([RunningTask].self, forKey: .running)) ?? []
+        idleTasks = (try? c.decodeIfPresent([IdleTask].self, forKey: .idleTasks)) ?? []
+    }
+}
+
+struct SystemRuntime: Decodable {
+    var platform: String?
+    var uptime: Double?
+    var heapUsed: Double?
+    var heapTotal: Double?
+    var loadAvg: [Double]?
+
+    enum CodingKeys: String, CodingKey {
+        case platform, uptime, heapUsed, heapTotal, loadAvg
+    }
+}
+
+extension SystemRuntime {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        platform = c.flexString(.platform)
+        uptime = c.flexDouble(.uptime)
+        heapUsed = c.flexDouble(.heapUsed)
+        heapTotal = c.flexDouble(.heapTotal)
+        loadAvg = try? c.decodeIfPresent([Double].self, forKey: .loadAvg)
     }
 }
 
 struct LabelStat: Decodable, Identifiable {
     var label: String = ""
     var count: Int = 0
+    var todayRuns: Int = 0
+    var successRate: String?
+    var avgTime: Double?
     var id: String { label }
+
+    enum CodingKeys: String, CodingKey {
+        case label, count, todayRuns, successRate, avgTime
+    }
+}
+
+extension LabelStat {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        label = c.flexString(.label) ?? ""
+        count = c.flexInt(.count) ?? 0
+        todayRuns = c.flexInt(.todayRuns) ?? 0
+        successRate = c.flexString(.successRate)
+        avgTime = c.flexDouble(.avgTime)
+    }
 }
 
 // MARK: - Apps (OpenAPI applications)
@@ -502,6 +872,19 @@ struct AppItem: Codable, Identifiable, Hashable {
         case id, name, scopes, createdAt, updatedAt
         case clientID = "client_id"
         case clientSecret = "client_secret"
+    }
+}
+
+extension AppItem {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.flexInt(.id) ?? 0
+        name = c.flexString(.name) ?? ""
+        clientID = c.flexString(.clientID) ?? ""
+        clientSecret = c.flexString(.clientSecret) ?? ""
+        scopes = c.flexStringArray(.scopes) ?? []
+        createdAt = c.flexString(.createdAt)
+        updatedAt = c.flexString(.updatedAt)
     }
 }
 
