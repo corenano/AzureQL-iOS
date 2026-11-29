@@ -79,7 +79,9 @@ final class APIClient {
             }
             throw APIError.twoFactorRequired
         } catch let e as APIError {
-            if case .server(_, let msg) = e, msg.contains("两步") || msg.lowercased().contains("two") {
+            // Panel returns code 420 (empty message) when 2FA is required.
+            if case .server(let code, let msg) = e,
+               code == 420 || msg.contains("两步") || msg.lowercased().contains("two") {
                 throw APIError.twoFactorRequired
             }
             throw e
@@ -405,13 +407,48 @@ final class APIClient {
         struct N: Encodable { var title: String; var content: String }
         let _: EmptyData = try await request(path: "/system/notify", method: "PUT", jsonBody: N(title: title, content: content))
     }
-    func systemConfig() async throws -> SystemConfig { try await panelRequest(path: "/system/config") }
-    func updateSystemConfig(_ c: SystemConfig) async throws { let _: EmptyData = try await panelRequest(path: "/system/config", method: "PUT", jsonBody: c) }
-    func runCommand(_ command: String) async throws -> String {
-        struct C: Encodable { var command: String }
-        return try await panelRequest(path: "/system/command", method: "POST", jsonBody: C(command: command))
+    func systemConfig() async throws -> SystemConfig {
+        // Response nests the fields under `info` (back/data/system.ts).
+        struct Wrap: Decodable { var info: SystemConfig? }
+        if let w: Wrap = try? await panelRequest(path: "/system/config"), let info = w.info {
+            return info
+        }
+        return try await panelRequest(path: "/system/config")
     }
-    func checkUpdate() async throws -> SystemInfo { try await panelRequest(path: "/system/update") }
+    func updateSystemConfig(_ c: SystemConfig) async throws {
+        // Panel exposes per-field endpoints, no single PUT /system/config.
+        func putString(_ path: String, _ key: String, _ v: String?) async throws {
+            guard let v else { return }
+            let _: EmptyData = try await panelRequest(path: path, method: "PUT", jsonBody: [key: v])
+        }
+        func putInt(_ path: String, _ key: String, _ v: Int?) async throws {
+            guard let v else { return }
+            let _: EmptyData = try await panelRequest(path: path, method: "PUT", jsonBody: [key: v])
+        }
+        try await putString("/system/config/lang", "lang", c.lang)
+        try await putString("/system/config/panel-title", "panelTitle", c.panelTitle)
+        try await putString("/system/config/timezone", "timezone", c.timezone)
+        try await putString("/system/config/global-ssh-key", "globalSshKey", c.globalSshKey)
+        try await putInt("/system/config/cron-concurrency", "cronConcurrency", c.cronConcurrency)
+        try await putInt("/system/config/log-remove-frequency", "logRemoveFrequency", c.logRemoveFrequency)
+        if let r = c.runningInstanceRetentionDays, let s = c.cronStatRetentionDays {
+            struct R: Encodable { var runningInstanceRetentionDays: Int; var cronStatRetentionDays: Int }
+            let _: EmptyData = try await panelRequest(
+                path: "/system/storage-retention/config", method: "PUT",
+                jsonBody: R(runningInstanceRetentionDays: r, cronStatRetentionDays: s))
+        }
+    }
+    func runCommand(_ command: String) async throws -> String {
+        // PUT /api/system/command-run streams plain text output.
+        guard let base = baseURL else { throw APIError.invalidURL }
+        let url = base.appendingPathComponent("/api/system/command-run")
+        let bodyData = try? JSONEncoder().encode(["command": command])
+        let data = try await performData(url: url, method: "PUT", body: bodyData, authorized: true)
+        return String(data: data, encoding: .utf8) ?? ""
+    }
+    func checkUpdate() async throws -> UpdateCheckInfo {
+        try await panelRequest(path: "/system/update-check", method: "PUT", jsonBody: EmptyData())
+    }
     func doUpdate() async throws { let _: EmptyData = try await panelRequest(path: "/system/update", method: "PUT", jsonBody: EmptyData()) }
 
     // MARK: - Dashboard (panel)
@@ -427,19 +464,21 @@ final class APIClient {
     // MARK: - User (panel)
 
     func userInfo() async throws -> UserInfo { try await panelRequest(path: "/user/") }
-    func updatePassword(newPassword: String) async throws {
-        struct U: Encodable { var password: String }
-        let _: EmptyData = try await panelRequest(path: "/user/update", method: "PUT", jsonBody: U(password: newPassword))
+    func updatePassword(username: String, newPassword: String) async throws {
+        struct U: Encodable { var username: String; var password: String }
+        let _: EmptyData = try await panelRequest(
+            path: "/user/", method: "PUT", jsonBody: U(username: username, password: newPassword))
     }
     func loginLogs() async throws -> [LoginLogItem] { try await panelRequestList(path: "/user/login-log") }
     func twoFactorInit() async throws -> TwoFactorInit { try await panelRequest(path: "/user/two-factor/init") }
     func twoFactorActive(code: String) async throws {
         struct C: Encodable { var code: String }
-        let _: EmptyData = try await panelRequest(path: "/user/two-factor/active", method: "PUT", jsonBody: C(code: code))
+        let ok: Bool = try await panelRequest(
+            path: "/user/two-factor/active", method: "PUT", jsonBody: C(code: code))
+        if !ok { throw APIError.server(code: 400, message: "验证码错误") }
     }
-    func twoFactorDeactive(code: String) async throws {
-        struct C: Encodable { var code: String }
-        let _: EmptyData = try await panelRequest(path: "/user/two-factor/deactive", method: "PUT", jsonBody: C(code: code))
+    func twoFactorDeactivate() async throws {
+        let _: Bool = try await panelRequest(path: "/user/two-factor/deactivate", method: "PUT")
     }
     func notificationConfig() async throws -> NotificationConfig { try await panelRequest(path: "/user/notification") }
     func updateNotificationConfig(_ c: NotificationConfig) async throws { let _: EmptyData = try await panelRequest(path: "/user/notification", method: "PUT", jsonBody: c) }
@@ -455,11 +494,11 @@ final class APIClient {
     // MARK: - Backup (panel data export/import)
 
     func exportData() async throws -> Data {
-        // POST /api/system/data/export returns a zip stream in newer panels.
+        // PUT /api/system/data/export returns a tgz stream.
         guard let base = baseURL else { throw APIError.invalidURL }
         let url = base.appendingPathComponent("/api/system/data/export")
         var req = URLRequest(url: url)
-        req.httpMethod = "POST"
+        req.httpMethod = "PUT"
         req.setValue("Bearer \(try await ensureToken())", forHTTPHeaderField: "Authorization")
         let (data, _) = try await session.data(for: req)
         return data
@@ -469,13 +508,13 @@ final class APIClient {
         guard let base = baseURL else { throw APIError.invalidURL }
         let url = base.appendingPathComponent("/api/system/data/import")
         var req = URLRequest(url: url)
-        req.httpMethod = "POST"
+        req.httpMethod = "PUT"
         req.setValue("Bearer \(try await ensureToken())", forHTTPHeaderField: "Authorization")
         let boundary = "Boundary-\(UUID().uuidString)"
         req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         var body = Data()
         body.append("--\(boundary)\r\n".data(using: .utf8)!)
-        body.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\n".data(using: .utf8)!)
+        body.append("Content-Disposition: form-data; name=\"data\"; filename=\"\(filename)\"\r\n".data(using: .utf8)!)
         body.append("Content-Type: application/octet-stream\r\n\r\n".data(using: .utf8)!)
         body.append(data)
         body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)

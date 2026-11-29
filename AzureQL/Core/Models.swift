@@ -133,13 +133,27 @@ struct UserInfo: Decodable {
 }
 
 struct LoginLogItem: Decodable, Identifiable {
-    var id: Int?
+    var timestamp: Double?
     var ip: String?
     var address: String?
     var platform: String?
-    var status: Int?
-    var createdAt: String?
-    var uniqueID: String { "\(id ?? 0)-\(createdAt ?? "")-\(ip ?? "")" }
+    var status: String?          // "success" / "fail"
+    var id: String { uniqueID }
+    var uniqueID: String { "\(timestamp ?? 0)-\(ip ?? "")-\(platform ?? "")" }
+    var isSuccess: Bool { status == "success" }
+
+    enum CodingKeys: String, CodingKey { case timestamp, ip, address, platform, status }
+}
+
+extension LoginLogItem {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        timestamp = c.flexDouble(.timestamp)
+        ip = c.flexString(.ip)
+        address = c.flexString(.address)
+        platform = c.flexString(.platform)
+        status = c.flexString(.status)
+    }
 }
 
 // MARK: - Cron
@@ -651,20 +665,51 @@ struct SystemInfo: Decodable {
     var changeLogLink: String?
 }
 
+// Panel system config (fields live under `info` in the API response;
+// see Qinglong back/data/system.ts SystemConfigInfo).
 struct SystemConfig: Codable {
     var lang: String? = nil
     var panelTitle: String? = nil
-    var maxConcurrent: Int? = nil
     var cronConcurrency: Int? = nil
     var timezone: String? = nil
     var globalSshKey: String? = nil
     var runningInstanceRetentionDays: Int? = nil
+    var cronStatRetentionDays: Int? = nil
     var logRemoveFrequency: Int? = nil
-    var cronStatFrequency: Int? = nil
+    var dependenceProxy: String? = nil
+    var nodeMirror: String? = nil
+    var pythonMirror: String? = nil
+    var linuxMirror: String? = nil
     enum CodingKeys: String, CodingKey {
-        case lang, panelTitle, maxConcurrent, cronConcurrency, timezone
-        case globalSshKey, runningInstanceRetentionDays, logRemoveFrequency, cronStatFrequency
+        case lang, panelTitle, cronConcurrency, timezone
+        case globalSshKey, runningInstanceRetentionDays, cronStatRetentionDays
+        case logRemoveFrequency, dependenceProxy, nodeMirror, pythonMirror, linuxMirror
     }
+}
+
+extension SystemConfig {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        lang = c.flexString(.lang)
+        panelTitle = c.flexString(.panelTitle)
+        cronConcurrency = c.flexInt(.cronConcurrency)
+        timezone = c.flexString(.timezone)
+        globalSshKey = c.flexString(.globalSshKey)
+        runningInstanceRetentionDays = c.flexInt(.runningInstanceRetentionDays)
+        cronStatRetentionDays = c.flexInt(.cronStatRetentionDays)
+        logRemoveFrequency = c.flexInt(.logRemoveFrequency)
+        dependenceProxy = c.flexString(.dependenceProxy)
+        nodeMirror = c.flexString(.nodeMirror)
+        pythonMirror = c.flexString(.pythonMirror)
+        linuxMirror = c.flexString(.linuxMirror)
+    }
+}
+
+struct UpdateCheckInfo: Decodable {
+    var hasNewVersion: Bool?
+    var lastVersion: String?
+    var lastLog: String?
+    var lastLogLink: String?
 }
 
 // MARK: - Dashboard
@@ -917,35 +962,106 @@ let allScopes: [(key: String, label: String)] = [
 
 // MARK: - Notification
 
+// Notification channel config; field names mirror Qinglong back/data/notify.ts.
 struct NotificationConfig: Codable {
     var type: String = ""
+    // Gotify
     var gotifyUrl: String? = nil
     var gotifyToken: String? = nil
     var gotifyPriority: Int? = nil
+    // go-cqhttp
     var goCqHttpBotUrl: String? = nil
     var goCqHttpBotToken: String? = nil
     var goCqHttpBotQq: String? = nil
+    // Server酱
     var serverChanKey: String? = nil
+    // PushDeer
     var pushDeerKey: String? = nil
     var pushDeerUrl: String? = nil
+    // Synology Chat (type: chat)
+    var synologyChatUrl: String? = nil
+    // Bark
     var barkPush: String? = nil
     var barkIcon: String? = nil
     var barkSound: String? = nil
     var barkGroup: String? = nil
     var barkLevel: String? = nil
-    var chatUrl: String? = nil
-    var chatToken: String? = nil
+    var barkUrl: String? = nil
+    var barkArchive: String? = nil
+    // Telegram
     var telegramBotToken: String? = nil
     var telegramBotUserId: String? = nil
-    var telegramBotProxy: String? = nil
+    var telegramBotProxyHost: String? = nil
+    var telegramBotProxyPort: String? = nil
+    var telegramBotProxyAuth: String? = nil
     var telegramBotApiHost: String? = nil
+    // 钉钉
     var dingtalkBotToken: String? = nil
     var dingtalkBotSecret: String? = nil
+    // 企业微信
     var weWorkBotKey: String? = nil
     var weWorkAppKey: String? = nil
+    var weWorkOrigin: String? = nil
+    // 智能微秘书
     var aibotkKey: String? = nil
     var aibotkType: String? = nil
     var aibotkName: String? = nil
+    // iGot
+    var iGotPushKey: String? = nil
+    // PushPlus
+    var pushPlusToken: String? = nil
+    var pushPlusUser: String? = nil
+    var pushPlusTemplate: String? = nil
+    var pushplusChannel: String? = nil
+    var pushplusWebhook: String? = nil
+    var pushplusCallbackUrl: String? = nil
+    var pushplusTo: String? = nil
+    // 微加机器人
+    var wePlusBotToken: String? = nil
+    var wePlusBotReceiver: String? = nil
+    var wePlusBotVersion: String? = nil
+    // 邮箱
+    var emailService: String? = nil
+    var emailUser: String? = nil
+    var emailPass: String? = nil
+    var emailTo: String? = nil
+    // PushMe
+    var pushMeKey: String? = nil
+    var pushMeUrl: String? = nil
+    // 飞书
+    var larkKey: String? = nil
+    var larkSecret: String? = nil
+    // Webhook
+    var webhookUrl: String? = nil
+    var webhookMethod: String? = nil
+    var webhookContentType: String? = nil
+    var webhookHeaders: String? = nil
+    var webhookBody: String? = nil
+    // Chronocat
+    var chronocatURL: String? = nil
+    var chronocatQQ: String? = nil
+    var chronocatToken: String? = nil
+    // ntfy
+    var ntfyUrl: String? = nil
+    var ntfyTopic: String? = nil
+    var ntfyPriority: String? = nil
+    var ntfyToken: String? = nil
+    var ntfyUsername: String? = nil
+    var ntfyPassword: String? = nil
+    var ntfyActions: String? = nil
+    // WxPusher
+    var wxPusherBotAppToken: String? = nil
+    var wxPusherBotTopicIds: String? = nil
+    var wxPusherBotUids: String? = nil
+    var wxPusherSptList: String? = nil
+    // OpeniLink
+    var openiLinkAppToken: String? = nil
+    var openiLinkHubUrl: String? = nil
+    var openiLinkContextToken: String? = nil
+    // wpush
+    var wpushApiKey: String? = nil
+    var wpushChannel: String? = nil
+    var wpushTopicCode: String? = nil
 }
 
 let notificationTypes: [(key: String, label: String)] = [
@@ -955,12 +1071,24 @@ let notificationTypes: [(key: String, label: String)] = [
     ("serverChan", "Server酱"),
     ("pushDeer", "PushDeer"),
     ("bark", "Bark"),
-    ("chat", "Chat"),
+    ("chat", "Synology Chat"),
     ("telegramBot", "Telegram"),
     ("dingtalkBot", "钉钉机器人"),
     ("weWorkBot", "企业微信机器人"),
     ("weWorkApp", "企业微信应用"),
     ("aibotk", "智能微秘书"),
+    ("iGot", "iGot"),
+    ("pushPlus", "PushPlus"),
+    ("wePlusBot", "微加机器人"),
+    ("email", "邮箱"),
+    ("pushMe", "PushMe"),
+    ("feishu", "飞书"),
+    ("webhook", "Webhook"),
+    ("Chronocat", "Chronocat"),
+    ("ntfy", "ntfy"),
+    ("wxPusherBot", "WxPusher"),
+    ("openiLink", "OpeniLink"),
+    ("wpush", "wpush"),
 ]
 
 // MARK: - Backup

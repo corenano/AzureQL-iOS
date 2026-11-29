@@ -114,7 +114,8 @@ struct UserSettingsView: View {
             return
         }
         do {
-            try await api.updatePassword(newPassword: newPassword)
+            let username = info?.username ?? (try? await api.userInfo())?.username ?? ""
+            try await api.updatePassword(username: username, newPassword: newPassword)
             if let pid = appState.currentProfileID {
                 KeychainStore.set(newPassword, for: KeychainStore.passwordKey(pid))
             }
@@ -203,7 +204,7 @@ struct TwoFactorView: View {
     private func deactivate() async {
         guard let api = appState.api else { return }
         do {
-            try await api.twoFactorDeactive(code: code)
+            try await api.twoFactorDeactivate()
             message = "两步验证已关闭"
             info = try? await api.userInfo()
             errorText = nil
@@ -230,11 +231,12 @@ struct LoginLogsView: View {
                     HStack {
                         Text(log.ip ?? "-").font(.subheadline)
                         Spacer()
-                        Text(log.status == 1 ? "成功" : "失败")
+                        Text(log.isSuccess ? "成功" : "失败")
                             .font(.caption2)
-                            .foregroundColor(log.status == 1 ? .green : .red)
+                            .foregroundColor(log.isSuccess ? .green : .red)
                     }
-                    Text([log.address, log.platform, log.createdAt].compactMap { $0 }.joined(separator: " · "))
+                    Text([log.address, log.platform, log.timestamp.map { formatDateTime($0) }]
+                        .compactMap { $0 }.joined(separator: " · "))
                         .font(.caption).foregroundColor(.secondary)
                 }
             }
@@ -322,19 +324,22 @@ struct NotificationSettingsView: View {
             Section("Bark") {
                 TextField("推送地址（含 Key）", text: binding(\.barkPush)).autocapitalization(.none)
                 TextField("图标 URL", text: binding(\.barkIcon)).autocapitalization(.none)
+                TextField("铃声（可选）", text: binding(\.barkSound)).autocapitalization(.none)
                 TextField("分组", text: binding(\.barkGroup))
                 TextField("级别", text: binding(\.barkLevel))
+                TextField("跳转 URL（可选）", text: binding(\.barkUrl)).autocapitalization(.none)
             }
         case "chat":
-            Section("Chat") {
-                TextField("地址", text: binding(\.chatUrl)).autocapitalization(.none)
-                TextField("Token", text: binding(\.chatToken)).autocapitalization(.none)
+            Section("Synology Chat") {
+                TextField("地址", text: binding(\.synologyChatUrl)).autocapitalization(.none)
             }
         case "telegramBot":
             Section("Telegram") {
                 TextField("Bot Token", text: binding(\.telegramBotToken)).autocapitalization(.none)
                 TextField("User ID", text: binding(\.telegramBotUserId))
-                TextField("代理（可选）", text: binding(\.telegramBotProxy)).autocapitalization(.none)
+                TextField("代理 Host（可选）", text: binding(\.telegramBotProxyHost)).autocapitalization(.none)
+                TextField("代理端口（可选）", text: binding(\.telegramBotProxyPort)).keyboardType(.numberPad)
+                TextField("代理认证（可选）", text: binding(\.telegramBotProxyAuth)).autocapitalization(.none)
                 TextField("API Host（可选）", text: binding(\.telegramBotApiHost)).autocapitalization(.none)
             }
         case "dingtalkBot":
@@ -355,6 +360,85 @@ struct NotificationSettingsView: View {
                 TextField("Key", text: binding(\.aibotkKey)).autocapitalization(.none)
                 TextField("类型", text: binding(\.aibotkType))
                 TextField("名称", text: binding(\.aibotkName))
+            }
+        case "iGot":
+            Section("iGot") {
+                TextField("PushKey", text: binding(\.iGotPushKey)).autocapitalization(.none)
+            }
+        case "pushPlus":
+            Section("PushPlus") {
+                TextField("Token", text: binding(\.pushPlusToken)).autocapitalization(.none)
+                TextField("群组编码（可选）", text: binding(\.pushPlusUser)).autocapitalization(.none)
+                TextField("模板（可选）", text: binding(\.pushPlusTemplate)).autocapitalization(.none)
+                TextField("渠道（可选）", text: binding(\.pushplusChannel)).autocapitalization(.none)
+                TextField("Webhook 编码（可选）", text: binding(\.pushplusWebhook)).autocapitalization(.none)
+                TextField("回调地址（可选）", text: binding(\.pushplusCallbackUrl)).autocapitalization(.none)
+                TextField("好友令牌（可选）", text: binding(\.pushplusTo)).autocapitalization(.none)
+            }
+        case "wePlusBot":
+            Section("微加机器人") {
+                TextField("Token", text: binding(\.wePlusBotToken)).autocapitalization(.none)
+                TextField("接收者（可选）", text: binding(\.wePlusBotReceiver)).autocapitalization(.none)
+                TextField("版本（可选）", text: binding(\.wePlusBotVersion)).autocapitalization(.none)
+            }
+        case "email":
+            Section("邮箱") {
+                TextField("服务（如 163、QQ）", text: binding(\.emailService)).autocapitalization(.none)
+                TextField("发件邮箱", text: binding(\.emailUser)).autocapitalization(.none)
+                SecureField("授权码/密码", text: binding(\.emailPass))
+                TextField("收件邮箱", text: binding(\.emailTo)).autocapitalization(.none)
+            }
+        case "pushMe":
+            Section("PushMe") {
+                TextField("PushKey", text: binding(\.pushMeKey)).autocapitalization(.none)
+                TextField("自建地址（可选）", text: binding(\.pushMeUrl)).autocapitalization(.none)
+            }
+        case "feishu":
+            Section("飞书") {
+                TextField("Key", text: binding(\.larkKey)).autocapitalization(.none)
+                TextField("Secret（可选）", text: binding(\.larkSecret)).autocapitalization(.none)
+            }
+        case "webhook":
+            Section("Webhook") {
+                TextField("URL", text: binding(\.webhookUrl)).autocapitalization(.none)
+                TextField("方法（GET/POST/PUT）", text: binding(\.webhookMethod)).autocapitalization(.none)
+                TextField("Content-Type", text: binding(\.webhookContentType)).autocapitalization(.none)
+                TextField("Headers（JSON）", text: binding(\.webhookHeaders), axis: .vertical).lineLimit(2...4)
+                TextField("Body", text: binding(\.webhookBody), axis: .vertical).lineLimit(2...4)
+            }
+        case "Chronocat":
+            Section("Chronocat") {
+                TextField("地址", text: binding(\.chronocatURL)).autocapitalization(.none)
+                TextField("QQ 号", text: binding(\.chronocatQQ)).keyboardType(.numberPad)
+                TextField("Token（可选）", text: binding(\.chronocatToken)).autocapitalization(.none)
+            }
+        case "ntfy":
+            Section("ntfy") {
+                TextField("服务器地址", text: binding(\.ntfyUrl)).autocapitalization(.none)
+                TextField("Topic", text: binding(\.ntfyTopic)).autocapitalization(.none)
+                TextField("优先级（可选）", text: binding(\.ntfyPriority)).autocapitalization(.none)
+                TextField("Token（可选）", text: binding(\.ntfyToken)).autocapitalization(.none)
+                TextField("用户名（可选）", text: binding(\.ntfyUsername)).autocapitalization(.none)
+                SecureField("密码（可选）", text: binding(\.ntfyPassword))
+                TextField("Actions（可选）", text: binding(\.ntfyActions), axis: .vertical).lineLimit(1...3)
+            }
+        case "wxPusherBot":
+            Section("WxPusher") {
+                TextField("AppToken", text: binding(\.wxPusherBotAppToken)).autocapitalization(.none)
+                TextField("TopicIds（可选）", text: binding(\.wxPusherBotTopicIds)).autocapitalization(.none)
+                TextField("Uids（可选）", text: binding(\.wxPusherBotUids)).autocapitalization(.none)
+            }
+        case "openiLink":
+            Section("OpeniLink") {
+                TextField("AppToken", text: binding(\.openiLinkAppToken)).autocapitalization(.none)
+                TextField("Hub 地址（可选）", text: binding(\.openiLinkHubUrl)).autocapitalization(.none)
+                TextField("ContextToken（可选）", text: binding(\.openiLinkContextToken)).autocapitalization(.none)
+            }
+        case "wpush":
+            Section("wpush") {
+                TextField("ApiKey", text: binding(\.wpushApiKey)).autocapitalization(.none)
+                TextField("渠道（可选）", text: binding(\.wpushChannel)).autocapitalization(.none)
+                TextField("TopicCode（可选）", text: binding(\.wpushTopicCode)).autocapitalization(.none)
             }
         default:
             EmptyView()
@@ -432,10 +516,10 @@ struct SystemConfigView: View {
                 TextField("时区", text: binding(\.timezone)).autocapitalization(.none)
             }
             Section("并发与保留") {
-                intField("最大并发", \.maxConcurrent)
                 intField("任务并发", \.cronConcurrency)
                 intField("日志清理频率（天）", \.logRemoveFrequency)
                 intField("运行实例保留（天）", \.runningInstanceRetentionDays)
+                intField("统计保留（天）", \.cronStatRetentionDays)
             }
             Section("SSH") {
                 TextField("全局 SSH Key", text: binding(\.globalSshKey), axis: .vertical)
