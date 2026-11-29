@@ -101,7 +101,7 @@ struct EnvsView: View {
         let item = filtered[first]
         let dest = to > first ? to - 1 : to
         do {
-            try await api.moveEnv(ids: [item.id], toIndex: dest)
+            try await api.moveEnv(id: item.id, fromIndex: first, toIndex: dest)
             await load()
         } catch {
             errorText = error.localizedDescription

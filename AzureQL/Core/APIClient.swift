@@ -321,9 +321,9 @@ final class APIClient {
     func deleteEnvs(_ ids: [Int]) async throws { let _: EmptyData = try await request(path: "/envs", method: "DELETE", jsonBody: ids) }
     func enableEnvs(_ ids: [Int]) async throws { let _: EmptyData = try await request(path: "/envs/enable", method: "PUT", jsonBody: ids) }
     func disableEnvs(_ ids: [Int]) async throws { let _: EmptyData = try await request(path: "/envs/disable", method: "PUT", jsonBody: ids) }
-    func moveEnv(ids: [Int], toIndex: Int) async throws {
-        struct Move: Encodable { var ids: [Int]; var toIndex: Int }
-        let _: EmptyData = try await request(path: "/envs/move", method: "PUT", jsonBody: Move(ids: ids, toIndex: toIndex))
+    func moveEnv(id: Int, fromIndex: Int, toIndex: Int) async throws {
+        struct Move: Encodable { var fromIndex: Int; var toIndex: Int }
+        let _: EmptyData = try await request(path: "/envs/\(id)/move", method: "PUT", jsonBody: Move(fromIndex: fromIndex, toIndex: toIndex))
     }
 
     // MARK: - Subscriptions
@@ -344,8 +344,8 @@ final class APIClient {
 
     func listScripts() async throws -> [ScriptNode] { try await requestList(path: "/scripts") }
     func scriptContent(filename: String, path: String) async throws -> String {
-        try await request(path: "/scripts/\(filename.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? filename)",
-                          query: path.isEmpty ? [:] : ["path": path])
+        // GET /scripts/:file is deprecated (410); use /scripts/detail?file=&path=
+        try await request(path: "/scripts/detail", query: ["file": filename, "path": path])
     }
     func saveScript(_ p: ScriptSavePayload) async throws { let _: EmptyData = try await request(path: "/scripts", method: "POST", jsonBody: p) }
     func deleteScript(_ p: ScriptRefPayload) async throws { let _: EmptyData = try await request(path: "/scripts", method: "DELETE", jsonBody: p) }
@@ -363,15 +363,27 @@ final class APIClient {
     }
     func createDependencies(_ items: [DependencyPayload]) async throws { let _: EmptyData = try await request(path: "/dependencies", method: "POST", jsonBody: items) }
     func deleteDependencies(_ ids: [Int]) async throws { let _: EmptyData = try await request(path: "/dependencies", method: "DELETE", jsonBody: ids) }
-    func forceDeleteDependencies(_ ids: [Int]) async throws { let _: EmptyData = try await request(path: "/dependencies/force-delete", method: "PUT", jsonBody: ids) }
+    func forceDeleteDependencies(_ ids: [Int]) async throws { let _: EmptyData = try await request(path: "/dependencies/force", method: "DELETE", jsonBody: ids) }
     func reinstallDependencies(_ ids: [Int]) async throws { let _: EmptyData = try await request(path: "/dependencies/reinstall", method: "PUT", jsonBody: ids) }
-    func dependencyLog(_ id: Int) async throws -> String { try await request(path: "/dependencies/\(id)/log") }
+    func dependencyLog(_ id: Int) async throws -> String {
+        // No /dependencies/:id/log endpoint; the log lines live on the record.
+        let dep: DependencyItem = try await request(path: "/dependencies/\(id)")
+        return (dep.log ?? []).joined(separator: "\n")
+    }
 
     // MARK: - Configs
 
-    func listConfigs() async throws -> [String] { try await requestList(path: "/configs") }
+    func listConfigs() async throws -> [String] {
+        // /configs/files returns [{title, value}]; older panels returned [String].
+        struct ConfigFileItem: Decodable { var title: String?; var value: String? }
+        if let items: [ConfigFileItem] = try? await requestList(path: "/configs/files") {
+            return items.compactMap { $0.title ?? $0.value }
+        }
+        return try await requestList(path: "/configs")
+    }
     func configContent(_ name: String) async throws -> String {
-        try await request(path: "/configs/\(name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name)")
+        // GET /configs/:file is deprecated (410); use /configs/detail?path=
+        try await request(path: "/configs/detail", query: ["path": name])
     }
     func saveConfig(_ p: ConfigSavePayload) async throws { let _: EmptyData = try await request(path: "/configs/save", method: "POST", jsonBody: p) }
 
@@ -379,8 +391,11 @@ final class APIClient {
 
     func listLogs() async throws -> [LogNode] { try await requestList(path: "/logs") }
     func logContent(_ path: String) async throws -> String {
-        let encoded = path.split(separator: "/").map { $0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String($0) }.joined(separator: "/")
-        return try await request(path: "/logs/\(encoded)")
+        // GET /logs/:file is deprecated (410); use /logs/detail?path=&file=
+        let parts = path.split(separator: "/").map(String.init)
+        let file = parts.last ?? path
+        let dir = parts.dropLast().joined(separator: "/")
+        return try await request(path: "/logs/detail", query: ["path": dir, "file": file])
     }
 
     // MARK: - System
