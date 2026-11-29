@@ -437,7 +437,8 @@ struct SubscriptionItem: Codable, Identifiable, Hashable {
     }
 
     var isRunning: Bool { status == 0 }
-    var isEnabled: Bool { status != 5 && isDisabled == 0 }
+    // Qinglong SubscriptionStatus: running=0, idle=1, disabled=2, queued=3.
+    var isEnabled: Bool { status != 2 && isDisabled == 0 }
     var typeText: String {
         switch type {
         case "public-repo": return "公开仓库"

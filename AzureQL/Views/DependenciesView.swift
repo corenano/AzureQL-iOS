@@ -150,17 +150,19 @@ struct DependenciesView: View {
         }
     }
 
-    /// Delete on the server, then remove locally. A full reload racing the
-    /// swipe-delete animation crashes SwiftUI's list diffing.
+    /// Remove locally first, inside the swipe transaction, then delete on
+    /// the server. Awaiting the network first lets other reloads change the
+    /// row count mid-animation, which crashes SwiftUI's list diffing.
     private func deleteDepsLocally(_ ids: [Int], force: Bool) async {
         guard let api = appState.api else { return }
+        let idSet = Set(ids)
+        deps.removeAll { idSet.contains($0.id) }
+        if let pid = appState.currentProfileID { CacheStore.save(deps, profileID: pid, key: "dependencies-\(typeFilter)") }
         do {
             if force { try await api.forceDeleteDependencies(ids) } else { try await api.deleteDependencies(ids) }
-            let idSet = Set(ids)
-            deps.removeAll { idSet.contains($0.id) }
-            if let pid = appState.currentProfileID { CacheStore.save(deps, profileID: pid, key: "dependencies-\(typeFilter)") }
         } catch {
             if !error.isCancellation { errorText = error.localizedDescription }
+            await load()
         }
     }
 

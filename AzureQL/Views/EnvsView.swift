@@ -41,11 +41,11 @@ struct EnvsView: View {
                         .swipeActions(edge: .leading) {
                                 if env.isEnabled {
                                     Button {
-                                        Task { await act { try await $0.disableEnvs([env.id]) } }
+                                        Task { await act(ids: [env.id], op: { try await $0.disableEnvs([env.id]) }, apply: { $0.status = 1 }) }
                                     } label: { Label("禁用", systemImage: "pause.circle") }.tint(.orange)
                                 } else {
                                     Button {
-                                        Task { await act { try await $0.enableEnvs([env.id]) } }
+                                        Task { await act(ids: [env.id], op: { try await $0.enableEnvs([env.id]) }, apply: { $0.status = 0 }) }
                                     } label: { Label("启用", systemImage: "checkmark.circle") }.tint(.green)
                                 }
                             }
@@ -67,8 +67,8 @@ struct EnvsView: View {
 
                 if editMode == .active && !selection.isEmpty {
                     HStack(spacing: 16) {
-                        Button("启用") { Task { await act { try await $0.enableEnvs(Array(selection)) } } }
-                        Button("禁用") { Task { await act { try await $0.disableEnvs(Array(selection)) } } }
+                        Button("启用") { Task { await act(ids: Array(selection), op: { try await $0.enableEnvs(Array(selection)) }, apply: { $0.status = 0 }) } }
+                        Button("禁用") { Task { await act(ids: Array(selection), op: { try await $0.disableEnvs(Array(selection)) }, apply: { $0.status = 1 }) } }
                         Button("删除", role: .destructive) { Task { await deleteEnvsLocally(Array(selection)) } }
                     }
                     .font(.subheadline)
@@ -116,11 +116,17 @@ struct EnvsView: View {
         guard let api = appState.api, let first = from.first else { return }
         let item = filtered[first]
         let dest = to > first ? to - 1 : to
+        // Reorder locally first so the drag animation and data stay in sync;
+        // reload only if the server call fails.
+        if let fromIdx = envs.firstIndex(where: { $0.id == item.id }) {
+            let moved = envs.remove(at: fromIdx)
+            envs.insert(moved, at: min(max(dest, 0), envs.count))
+        }
         do {
             try await api.moveEnv(id: item.id, fromIndex: first, toIndex: dest)
-            await load()
         } catch {
             if !error.isCancellation { errorText = error.localizedDescription }
+            await load()
         }
     }
 
@@ -141,26 +147,32 @@ struct EnvsView: View {
         }
     }
 
-    /// Delete on the server, then remove locally. A full reload racing the
-    /// swipe-delete animation crashes SwiftUI's list diffing.
+    /// Remove locally first, inside the swipe transaction, then delete on
+    /// the server. Awaiting the network first lets other reloads change the
+    /// row count mid-animation, which crashes SwiftUI's list diffing.
     private func deleteEnvsLocally(_ ids: [Int]) async {
         guard let api = appState.api else { return }
+        let idSet = Set(ids)
+        envs.removeAll { idSet.contains($0.id) }
+        selection.subtract(idSet)
+        if let pid = appState.currentProfileID { CacheStore.save(envs, profileID: pid, key: "envs") }
         do {
             try await api.deleteEnvs(ids)
-            let idSet = Set(ids)
-            envs.removeAll { idSet.contains($0.id) }
-            selection.subtract(idSet)
-            if let pid = appState.currentProfileID { CacheStore.save(envs, profileID: pid, key: "envs") }
         } catch {
             if !error.isCancellation { errorText = error.localizedDescription }
+            await load()
         }
     }
 
-    private func act(_ op: (APIClient) async throws -> Void) async {
+    /// Run the operation, then mutate the affected rows locally instead of
+    /// reloading the whole list (a reload racing swipe animations crashes).
+    private func act(ids: [Int], op: (APIClient) async throws -> Void, apply: (inout EnvItem) -> Void) async {
         guard let api = appState.api else { return }
         do {
             try await op(api)
-            await load()
+            let idSet = Set(ids)
+            for i in envs.indices where idSet.contains(envs[i].id) { apply(&envs[i]) }
+            if let pid = appState.currentProfileID { CacheStore.save(envs, profileID: pid, key: "envs") }
         } catch {
             if !error.isCancellation { errorText = error.localizedDescription }
         }

@@ -20,7 +20,7 @@ struct ScriptsView: View {
                 }
                 List {
                     ForEach(displayRoots) { node in
-                        ScriptNodeRow(node: node, onChanged: { Task { await load() } })
+                        ScriptNodeRow(node: node, onChanged: { Task { await load() } }, onRemove: { removeNodeLocally($0) })
                     }
                 }
                 .listStyle(.plain)
@@ -90,6 +90,21 @@ struct ScriptsView: View {
         }
     }
 
+    /// Remove a node from the local tree immediately (inside the swipe
+    /// transaction); a full reload racing the delete animation crashes
+    /// SwiftUI's list diffing.
+    private func removeNodeLocally(_ target: ScriptNode) {
+        func strip(_ nodes: [ScriptNode]) -> [ScriptNode] {
+            nodes.compactMap { n in
+                if n.id == target.id { return nil }
+                var copy = n
+                if let kids = n.children { copy.children = strip(kids) }
+                return copy
+            }
+        }
+        roots = strip(roots)
+    }
+
     private func batchImport(_ urls: [URL]) async {
         guard let api = appState.api else { return }
         var ok = 0
@@ -143,6 +158,7 @@ struct ScriptNodeRow: View {
     @EnvironmentObject var appState: AppState
     var node: ScriptNode
     var onChanged: () -> Void
+    var onRemove: (ScriptNode) -> Void = { _ in }
     @State private var showRename = false
     @State private var newName = ""
     @State private var errorText: String? = nil
@@ -151,7 +167,7 @@ struct ScriptNodeRow: View {
         if node.isDirectory {
             DisclosureGroup {
                 ForEach(node.children ?? []) { child in
-                    ScriptNodeRow(node: child, onChanged: onChanged)
+                    ScriptNodeRow(node: child, onChanged: onChanged, onRemove: onRemove)
                 }
             } label: {
                 Label(node.title, systemImage: "folder")
@@ -200,11 +216,13 @@ struct ScriptNodeRow: View {
 
     private func delete() async {
         guard let api = appState.api else { return }
+        // Remove locally first, inside the swipe transaction.
+        onRemove(node)
         do {
             try await api.deleteScript(ScriptRefPayload(filename: node.filename, path: node.path))
-            onChanged()
         } catch {
             if !error.isCancellation { errorText = error.localizedDescription }
+            onChanged()
         }
     }
 

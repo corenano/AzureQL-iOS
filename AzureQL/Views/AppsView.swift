@@ -70,16 +70,18 @@ struct AppsView: View {
         }
     }
 
-    /// Delete on the server, then remove locally. A full reload racing the
-    /// swipe-delete animation crashes SwiftUI's list diffing.
+    /// Remove locally first, inside the swipe transaction, then delete on
+    /// the server. Awaiting the network first lets other reloads change the
+    /// row count mid-animation, which crashes SwiftUI's list diffing.
     private func deleteAppsLocally(_ ids: [Int]) async {
         guard let api = appState.api else { return }
+        let idSet = Set(ids)
+        apps.removeAll { idSet.contains($0.id) }
         do {
             try await api.deleteApps(ids)
-            let idSet = Set(ids)
-            apps.removeAll { idSet.contains($0.id) }
         } catch {
             if !error.isCancellation { errorText = error.localizedDescription }
+            await load()
         }
     }
 

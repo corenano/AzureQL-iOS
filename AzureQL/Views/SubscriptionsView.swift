@@ -16,7 +16,7 @@ struct SubscriptionsView: View {
             List {
                 ForEach(subs) { sub in
                     NavigationLink {
-                        SubscriptionDetailView(sub: sub)
+                        SubscriptionDetailView(sub: sub) { await load() }
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
@@ -42,11 +42,11 @@ struct SubscriptionsView: View {
                     .swipeActions(edge: .leading) {
                         if sub.isRunning {
                             Button {
-                                Task { await act { try await $0.stopSubscriptions([sub.id]) } }
+                                Task { await act(ids: [sub.id], op: { try await $0.stopSubscriptions([sub.id]) }, apply: { $0.status = 1 }) }
                             } label: { Label("停止", systemImage: "stop.circle") }.tint(.orange)
                         } else {
                             Button {
-                                Task { await act { try await $0.runSubscriptions([sub.id]) } }
+                                Task { await act(ids: [sub.id], op: { try await $0.runSubscriptions([sub.id]) }, apply: { $0.status = 0 }) }
                             } label: { Label("运行", systemImage: "play.circle") }.tint(.green)
                         }
                     }
@@ -59,11 +59,11 @@ struct SubscriptionsView: View {
                         } label: { Label("编辑", systemImage: "pencil") }
                         if sub.isEnabled {
                             Button {
-                                Task { await act { try await $0.disableSubscriptions([sub.id]) } }
+                                Task { await act(ids: [sub.id], op: { try await $0.disableSubscriptions([sub.id]) }, apply: { $0.status = 2; $0.isDisabled = 1 }) }
                             } label: { Label("禁用", systemImage: "pause.circle") }
                         } else {
                             Button {
-                                Task { await act { try await $0.enableSubscriptions([sub.id]) } }
+                                Task { await act(ids: [sub.id], op: { try await $0.enableSubscriptions([sub.id]) }, apply: { $0.status = 1; $0.isDisabled = 0 }) }
                             } label: { Label("启用", systemImage: "checkmark.circle") }
                         }
                     }
@@ -109,25 +109,31 @@ struct SubscriptionsView: View {
         }
     }
 
-    /// Delete on the server, then remove locally. A full reload racing the
-    /// swipe-delete animation crashes SwiftUI's list diffing.
+    /// Remove locally first, inside the swipe transaction, then delete on
+    /// the server. Awaiting the network first lets other reloads change the
+    /// row count mid-animation, which crashes SwiftUI's list diffing.
     private func deleteSubsLocally(_ ids: [Int]) async {
         guard let api = appState.api else { return }
+        let idSet = Set(ids)
+        subs.removeAll { idSet.contains($0.id) }
+        if let pid = appState.currentProfileID { CacheStore.save(subs, profileID: pid, key: "subscriptions") }
         do {
             try await api.deleteSubscriptions(ids)
-            let idSet = Set(ids)
-            subs.removeAll { idSet.contains($0.id) }
-            if let pid = appState.currentProfileID { CacheStore.save(subs, profileID: pid, key: "subscriptions") }
         } catch {
             if !error.isCancellation { errorText = error.localizedDescription }
+            await load()
         }
     }
 
-    private func act(_ op: (APIClient) async throws -> Void) async {
+    /// Run the operation, then mutate the affected rows locally instead of
+    /// reloading the whole list (a reload racing swipe animations crashes).
+    private func act(ids: [Int], op: (APIClient) async throws -> Void, apply: (inout SubscriptionItem) -> Void) async {
         guard let api = appState.api else { return }
         do {
             try await op(api)
-            await load()
+            let idSet = Set(ids)
+            for i in subs.indices where idSet.contains(subs[i].id) { apply(&subs[i]) }
+            if let pid = appState.currentProfileID { CacheStore.save(subs, profileID: pid, key: "subscriptions") }
         } catch {
             if !error.isCancellation { errorText = error.localizedDescription }
         }
@@ -136,8 +142,15 @@ struct SubscriptionsView: View {
 
 struct SubscriptionDetailView: View {
     @EnvironmentObject var appState: AppState
-    var sub: SubscriptionItem
+    @State var sub: SubscriptionItem
+    var onChanged: () async -> Void = {}
     @State private var errorText: String? = nil
+    @State private var isWorking = false
+
+    init(sub: SubscriptionItem, onChanged: @escaping () async -> Void = {}) {
+        _sub = State(initialValue: sub)
+        self.onChanged = onChanged
+    }
 
     var body: some View {
         List {
@@ -157,14 +170,14 @@ struct SubscriptionDetailView: View {
             }
             Section("操作") {
                 if sub.isRunning {
-                    Button("停止", role: .destructive) { Task { await act { try await $0.stopSubscriptions([sub.id]) } } }
+                    Button("停止", role: .destructive) { Task { await act({ try await $0.stopSubscriptions([sub.id]) }, apply: { sub.status = 1 }) } }
                 } else {
-                    Button("立即运行") { Task { await act { try await $0.runSubscriptions([sub.id]) } } }
+                    Button("立即运行") { Task { await act({ try await $0.runSubscriptions([sub.id]) }, apply: { sub.status = 0 }) } }
                 }
                 if sub.isEnabled {
-                    Button("禁用") { Task { await act { try await $0.disableSubscriptions([sub.id]) } } }
+                    Button("禁用") { Task { await act({ try await $0.disableSubscriptions([sub.id]) }, apply: { sub.status = 2; sub.isDisabled = 1 }) } }
                 } else {
-                    Button("启用") { Task { await act { try await $0.enableSubscriptions([sub.id]) } } }
+                    Button("启用") { Task { await act({ try await $0.enableSubscriptions([sub.id]) }, apply: { sub.status = 1; sub.isDisabled = 0 }) } }
                 }
             }
             Section {
@@ -180,11 +193,23 @@ struct SubscriptionDetailView: View {
             }
         }
         .navigationTitle(sub.name.isEmpty ? "订阅详情" : sub.name)
+        .disabled(isWorking)
     }
 
-    private func act(_ op: (APIClient) async throws -> Void) async {
+    /// Run the action, then update the local copy immediately so the page
+    /// reflects the change without going back to the list.
+    private func act(_ op: (APIClient) async throws -> Void, apply: () -> Void) async {
         guard let api = appState.api else { return }
-        do { try await op(api) } catch { if !error.isCancellation { errorText = error.localizedDescription } }
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            try await op(api)
+            apply()
+            errorText = nil
+            await onChanged()
+        } catch {
+            if !error.isCancellation { errorText = error.localizedDescription }
+        }
     }
 }
 

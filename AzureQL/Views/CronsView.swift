@@ -40,12 +40,12 @@ struct CronsView: View {
                         .swipeActions(edge: .leading) {
                             if cron.isRunning {
                                 Button {
-                                    Task { await act { try await $0.stopCrons([cron.id]) } }
+                                    Task { await act(ids: [cron.id], op: { try await $0.stopCrons([cron.id]) }, apply: { $0.status = 1 }) }
                                 } label: { Label("停止", systemImage: "stop.circle") }
                                 .tint(.orange)
                             } else {
                                 Button {
-                                    Task { await act { try await $0.runCrons([cron.id]) } }
+                                    Task { await act(ids: [cron.id], op: { try await $0.runCrons([cron.id]) }, apply: { $0.status = 0 }) }
                                 } label: { Label("运行", systemImage: "play.circle") }
                                 .tint(.green)
                             }
@@ -59,11 +59,11 @@ struct CronsView: View {
                             } label: { Label("编辑", systemImage: "pencil") }
                             if cron.isEnabled {
                                 Button {
-                                    Task { await act { try await $0.disableCrons([cron.id]) } }
+                                    Task { await act(ids: [cron.id], op: { try await $0.disableCrons([cron.id]) }, apply: { $0.status = 2; $0.isDisabled = 1 }) }
                                 } label: { Label("禁用", systemImage: "pause.circle") }
                             } else {
                                 Button {
-                                    Task { await act { try await $0.enableCrons([cron.id]) } }
+                                    Task { await act(ids: [cron.id], op: { try await $0.enableCrons([cron.id]) }, apply: { $0.status = 1; $0.isDisabled = 0 }) }
                                 } label: { Label("启用", systemImage: "checkmark.circle") }
                             }
                         }
@@ -104,10 +104,10 @@ struct CronsView: View {
 
     private var batchBar: some View {
         HStack(spacing: 16) {
-            Button("运行") { Task { await act { try await $0.runCrons(Array(selection)) } } }
-            Button("停止") { Task { await act { try await $0.stopCrons(Array(selection)) } } }
-            Button("启用") { Task { await act { try await $0.enableCrons(Array(selection)) } } }
-            Button("禁用") { Task { await act { try await $0.disableCrons(Array(selection)) } } }
+            Button("运行") { Task { await act(ids: Array(selection), op: { try await $0.runCrons(Array(selection)) }, apply: { $0.status = 0 }) } }
+            Button("停止") { Task { await act(ids: Array(selection), op: { try await $0.stopCrons(Array(selection)) }, apply: { $0.status = 1 }) } }
+            Button("启用") { Task { await act(ids: Array(selection), op: { try await $0.enableCrons(Array(selection)) }, apply: { $0.status = 1; $0.isDisabled = 0 }) } }
+            Button("禁用") { Task { await act(ids: Array(selection), op: { try await $0.disableCrons(Array(selection)) }, apply: { $0.status = 2; $0.isDisabled = 1 }) } }
             Button("删除", role: .destructive) { Task { await deleteCronsLocally(Array(selection)) } }
         }
         .font(.subheadline)
@@ -148,26 +148,33 @@ struct CronsView: View {
         }
     }
 
-    /// Delete on the server, then remove locally. A full reload racing the
-    /// swipe-delete animation crashes SwiftUI's list diffing.
+    /// Remove locally first, inside the swipe transaction, then delete on
+    /// the server. Awaiting the network first lets other reloads change the
+    /// row count mid-animation, which crashes SwiftUI's list diffing
+    /// ("attempt to delete item N from section 0").
     private func deleteCronsLocally(_ ids: [Int]) async {
         guard let api = appState.api else { return }
+        let idSet = Set(ids)
+        crons.removeAll { idSet.contains($0.id) }
+        selection.subtract(idSet)
+        if let pid = appState.currentProfileID { CacheStore.save(crons, profileID: pid, key: "crons") }
         do {
             try await api.deleteCrons(ids)
-            let idSet = Set(ids)
-            crons.removeAll { idSet.contains($0.id) }
-            selection.subtract(idSet)
-            if let pid = appState.currentProfileID { CacheStore.save(crons, profileID: pid, key: "crons") }
         } catch {
             if !error.isCancellation { errorText = error.localizedDescription }
+            await load()
         }
     }
 
-    private func act(_ op: (APIClient) async throws -> Void) async {
+    /// Run the operation, then mutate the affected rows locally instead of
+    /// reloading the whole list (a reload racing swipe animations crashes).
+    private func act(ids: [Int], op: (APIClient) async throws -> Void, apply: (inout CronItem) -> Void) async {
         guard let api = appState.api else { return }
         do {
             try await op(api)
-            await load()
+            let idSet = Set(ids)
+            for i in crons.indices where idSet.contains(crons[i].id) { apply(&crons[i]) }
+            if let pid = appState.currentProfileID { CacheStore.save(crons, profileID: pid, key: "crons") }
         } catch {
             if !error.isCancellation { errorText = error.localizedDescription }
         }
