@@ -8,6 +8,8 @@ struct CodeEditor: UIViewRepresentable {
     var language: String = "js"     // js / py / sh / ts / other
     var isEditable: Bool = true
     var fontSize: CGFloat = 13
+    /// Bump to present the system find navigator (iOS 16+ find interaction).
+    var findToken: Int = 0
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -23,6 +25,7 @@ struct CodeEditor: UIViewRepresentable {
         tv.backgroundColor = .systemBackground
         tv.textContainerInset = UIEdgeInsets(top: 8, left: 6, bottom: 8, right: 6)
         tv.alwaysBounceVertical = true
+        tv.isFindInteractionEnabled = true
         context.coordinator.textView = tv
         context.coordinator.applyHighlight(to: tv, text: text)
         return tv
@@ -35,11 +38,17 @@ struct CodeEditor: UIViewRepresentable {
             tv.selectedRange = selected
         }
         tv.isEditable = isEditable
+        if findToken != context.coordinator.lastFindToken {
+            context.coordinator.lastFindToken = findToken
+            tv.becomeFirstResponder()
+            tv.findInteraction?.presentFindNavigator(showingReplace: false)
+        }
     }
 
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: CodeEditor
         weak var textView: UITextView?
+        var lastFindToken = 0
         private var highlightWork: DispatchWorkItem?
 
         init(_ parent: CodeEditor) { self.parent = parent }

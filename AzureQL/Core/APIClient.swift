@@ -137,6 +137,26 @@ final class APIClient {
 
     private var apiPrefix: String { profile.authMode == .password ? "/api" : "/open" }
 
+    /// The configured session (TLS delegate included), shared with the
+    /// script-output websocket so mTLS / private-CA profiles work there too.
+    var urlSession: URLSession { session }
+
+    /// Current bearer token, refreshing it if needed (SockJS auth query).
+    func currentToken() async throws -> String { try await ensureToken() }
+
+    /// SockJS websocket-transport URL for the panel's broadcast channel
+    /// ({baseUrl}/api/ws). The server authenticates via ?token=<jwt>.
+    func webSocketURL(token: String) -> URL? {
+        guard let base = baseURL,
+              var comps = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
+        comps.scheme = (comps.scheme == "https") ? "wss" : "ws"
+        let sessionID = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        let prefix = comps.path.hasSuffix("/") ? comps.path : comps.path + "/"
+        comps.path = prefix + "api/ws/123/\(sessionID)/websocket"
+        comps.queryItems = [URLQueryItem(name: "token", value: token)]
+        return comps.url
+    }
+
     // MARK: - Auth
 
     func login(password: String, twoFactorCode: String? = nil) async throws {
@@ -233,32 +253,51 @@ final class APIClient {
             req.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization")
         }
         req.httpBody = body
-        let data: Data
-        let response: URLResponse
-        do {
-            (data, response) = try await session.data(for: req)
-        } catch {
-            // View switching cancels in-flight requests; surface that as a
-            // cancellation so callers can stay silent instead of showing
-            // "网络错误：已取消".
-            if error.isCancellation { throw CancellationError() }
-            throw APIError.network(error.localizedDescription)
-        }
+        let (data, response) = try await dataWithRetry(req)
         if let http = response as? HTTPURLResponse, http.statusCode == 401, authorized {
             // token may have expired: clear and retry once
             token = nil
             tokenExpiry = nil
             let t = try await ensureToken()
             req.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization")
+            let (d2, _) = try await dataWithRetry(req)
+            return d2
+        }
+        return data
+    }
+
+    /// One request with a single retry for transient connection failures.
+    /// Returning from the background (or LiveContainer suspension) often
+    /// kills the first request with NSURLErrorNetworkConnectionLost while
+    /// the network stack wakes up; retrying once after a short pause
+    /// hides that. Only GETs are retried so writes can't double-submit.
+    private func dataWithRetry(_ req: URLRequest) async throws -> (Data, URLResponse) {
+        do {
+            return try await session.data(for: req)
+        } catch {
+            // View switching cancels in-flight requests; surface that as a
+            // cancellation so callers can stay silent instead of showing
+            // "网络错误：已取消".
+            if error.isCancellation { throw CancellationError() }
+            let ns = error as NSError
+            let transient: Set<Int> = [
+                NSURLErrorNetworkConnectionLost, NSURLErrorTimedOut,
+                NSURLErrorCannotConnectToHost, NSURLErrorNotConnectedToInternet,
+                NSURLErrorDNSLookupFailed, NSURLErrorCannotFindHost,
+            ]
+            guard req.httpMethod == "GET", ns.domain == NSURLErrorDomain,
+                  transient.contains(ns.code) else {
+                throw APIError.network(error.localizedDescription)
+            }
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            if Task.isCancelled { throw CancellationError() }
             do {
-                let (d2, _) = try await session.data(for: req)
-                return d2
+                return try await session.data(for: req)
             } catch {
                 if error.isCancellation { throw CancellationError() }
                 throw APIError.network(error.localizedDescription)
             }
         }
-        return data
     }
 
     private struct CodeProbe: Decodable {

@@ -10,6 +10,7 @@ struct ScriptsView: View {
     @State private var newFilename = ""
     @State private var newPath = ""
     @State private var showBatchImport = false
+    @State private var runTarget: ScriptNode? = nil
     @State private var importMessage: String? = nil
 
     var body: some View {
@@ -20,7 +21,7 @@ struct ScriptsView: View {
                 }
                 List {
                     ForEach(displayRoots) { node in
-                        ScriptNodeRow(node: node, onChanged: { Task { await load() } }, onRemove: { removeNodeLocally($0) })
+                        ScriptNodeRow(node: node, onChanged: { Task { await load() } }, onRemove: { removeNodeLocally($0) }, onRun: { runTarget = $0 })
                     }
                 }
                 .listStyle(.plain)
@@ -64,6 +65,12 @@ struct ScriptsView: View {
                             Button("创建") { Task { await createScript() } }
                         }
                     }
+                }
+            }
+            .sheet(item: $runTarget) { node in
+                ScriptRunView(node: node) {
+                    guard let api = appState.api else { throw APIError.notLoggedIn }
+                    return try await api.scriptContent(filename: node.filename, path: node.path)
                 }
             }
             .overlay {
@@ -159,6 +166,7 @@ struct ScriptNodeRow: View {
     var node: ScriptNode
     var onChanged: () -> Void
     var onRemove: (ScriptNode) -> Void = { _ in }
+    var onRun: (ScriptNode) -> Void = { _ in }
     @State private var showRename = false
     @State private var newName = ""
     @State private var errorText: String? = nil
@@ -167,7 +175,7 @@ struct ScriptNodeRow: View {
         if node.isDirectory {
             DisclosureGroup {
                 ForEach(node.children ?? []) { child in
-                    ScriptNodeRow(node: child, onChanged: onChanged, onRemove: onRemove)
+                    ScriptNodeRow(node: child, onChanged: onChanged, onRemove: onRemove, onRun: onRun)
                 }
             } label: {
                 Label(node.title, systemImage: "folder")
@@ -180,7 +188,7 @@ struct ScriptNodeRow: View {
             }
             .swipeActions(edge: .leading) {
                 Button {
-                    Task { await run() }
+                    onRun(node)
                 } label: { Label("运行", systemImage: "play.circle") }.tint(.green)
             }
             .swipeActions(edge: .trailing) {
@@ -202,15 +210,6 @@ struct ScriptNodeRow: View {
             } message: {
                 Text(errorText ?? "")
             }
-        }
-    }
-
-    private func run() async {
-        guard let api = appState.api else { return }
-        do {
-            _ = try await api.runScript(ScriptRefPayload(filename: node.filename, path: node.path))
-        } catch {
-            if !error.isCancellation { errorText = error.localizedDescription }
         }
     }
 
@@ -247,6 +246,8 @@ struct ScriptEditorView: View {
     @State private var isSaving = false
     @State private var errorText: String? = nil
     @State private var showHistory = false
+    @State private var showRun = false
+    @State private var findToken = 0
     @State private var showDraftRestore = false
     @State private var draftContent: String? = nil
     @State private var chunkedPreview = false
@@ -265,7 +266,7 @@ struct ScriptEditorView: View {
             } else if chunkedPreview {
                 chunkPreview
             } else {
-                CodeEditor(text: $content, language: languageForFile(node.filename))
+                CodeEditor(text: $content, language: languageForFile(node.filename), findToken: findToken)
                     .onChange(of: content) { newValue in
                         if let pid = appState.currentProfileID {
                             ScriptHistory.saveDraft(profileID: pid, filename: node.filename, path: node.path, content: newValue)
@@ -281,7 +282,11 @@ struct ScriptEditorView: View {
                     showHistory = true
                 } label: { Image(systemName: "clock.arrow.circlepath") }
                 Button {
-                    Task { await run() }
+                    chunkedPreview = false
+                    findToken += 1
+                } label: { Image(systemName: "magnifyingglass") }
+                Button {
+                    showRun = true
                 } label: { Image(systemName: "play.fill") }
                 Button {
                     Task { await save() }
@@ -292,6 +297,9 @@ struct ScriptEditorView: View {
             }
         }
         .task { await load() }
+        .sheet(isPresented: $showRun) {
+            ScriptRunView(node: node) { content }
+        }
         .sheet(isPresented: $showHistory) {
             ScriptHistoryView(node: node, current: content) { restored in
                 content = restored
@@ -379,14 +387,6 @@ struct ScriptEditorView: View {
         }
     }
 
-    private func run() async {
-        guard let api = appState.api else { return }
-        do {
-            _ = try await api.runScript(ScriptRefPayload(filename: node.filename, path: node.path))
-        } catch {
-            if !error.isCancellation { errorText = error.localizedDescription }
-        }
-    }
 }
 
 struct ScriptHistoryView: View {

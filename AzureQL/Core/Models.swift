@@ -564,6 +564,10 @@ struct ScriptSavePayload: Encodable {
 struct ScriptRefPayload: Encodable {
     var filename: String
     var path: String
+    // /scripts/run writes this content to a .swap copy and runs that;
+    // omitting it runs an empty file. /scripts/stop accepts an optional pid.
+    var content: String? = nil
+    var pid: Int? = nil
 }
 
 struct ScriptRenamePayload: Encodable {

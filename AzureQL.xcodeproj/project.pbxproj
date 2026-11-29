@@ -15,6 +15,7 @@
 		9C25E6F9937A7A60CAB4DB63 /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F9CBBDA7DB31F0E4E7C2159 /* KeychainStore.swift */; };
 		E0FE85D302ED973C136BA943 /* MCPServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86E2D20F1208F847F0A921B7 /* MCPServer.swift */; };
 		EB7646FED35B115AA369335F /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5BED8B3C4A7A85374AA2124 /* Models.swift */; };
+		F17D67F63B9312BAD74B4F28 /* SockJSClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 051E801E48D70AF8EC635ED9 /* SockJSClient.swift */; };
 		66C43CE95EAEC7993D07EFE0 /* TLSManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FB43381C188262E7D68FA7C /* TLSManager.swift */; };
 		0084A7AEC913EFA6E536DFEA /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52AB6FC666AD708129DDB260 /* Theme.swift */; };
 		6EF39DE5F01DF491A15DB20A /* AppsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79EC9BF2CDC2E127896C2A17 /* AppsView.swift */; };
@@ -30,6 +31,7 @@
 		1A7513DD9AB5D19BA5D36855 /* LogsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54675798418E57FEB9BB9346 /* LogsView.swift */; };
 		15CAB16F1DC8D25DB20E0F8D /* MCPView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47945FE0D0E2787FFBC52AB4 /* MCPView.swift */; };
 		3C4442E0BE6A9268949545F8 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 614BBDED23349D188AC70E2E /* RootView.swift */; };
+		2239D5E6851E1B90B423DE08 /* ScriptRunView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6725D89F9EEBE4826D134840 /* ScriptRunView.swift */; };
 		B32763B53DBB59AD42633CF8 /* ScriptsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D579066E91DC06EBFFEB72E /* ScriptsView.swift */; };
 		3B1A70A5270126BF7E777C7D /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28893B016AEA4A4FB11D1D1C /* SettingsView.swift */; };
 		9347254449590703BC1613F8 /* SubscriptionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08144B3F163D2BDD49D35A2C /* SubscriptionsView.swift */; };
@@ -50,6 +52,7 @@
 		6F9CBBDA7DB31F0E4E7C2159 /* KeychainStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainStore.swift; sourceTree = "<group>"; };
 		86E2D20F1208F847F0A921B7 /* MCPServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPServer.swift; sourceTree = "<group>"; };
 		B5BED8B3C4A7A85374AA2124 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
+		051E801E48D70AF8EC635ED9 /* SockJSClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SockJSClient.swift; sourceTree = "<group>"; };
 		0FB43381C188262E7D68FA7C /* TLSManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TLSManager.swift; sourceTree = "<group>"; };
 		52AB6FC666AD708129DDB260 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		79EC9BF2CDC2E127896C2A17 /* AppsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppsView.swift; sourceTree = "<group>"; };
@@ -65,6 +68,7 @@
 		54675798418E57FEB9BB9346 /* LogsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogsView.swift; sourceTree = "<group>"; };
 		47945FE0D0E2787FFBC52AB4 /* MCPView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPView.swift; sourceTree = "<group>"; };
 		614BBDED23349D188AC70E2E /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		6725D89F9EEBE4826D134840 /* ScriptRunView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScriptRunView.swift; sourceTree = "<group>"; };
 		4D579066E91DC06EBFFEB72E /* ScriptsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScriptsView.swift; sourceTree = "<group>"; };
 		28893B016AEA4A4FB11D1D1C /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		08144B3F163D2BDD49D35A2C /* SubscriptionsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubscriptionsView.swift; sourceTree = "<group>"; };
@@ -122,6 +126,7 @@
 				6F9CBBDA7DB31F0E4E7C2159 /* KeychainStore.swift */,
 				86E2D20F1208F847F0A921B7 /* MCPServer.swift */,
 				B5BED8B3C4A7A85374AA2124 /* Models.swift */,
+				051E801E48D70AF8EC635ED9 /* SockJSClient.swift */,
 				0FB43381C188262E7D68FA7C /* TLSManager.swift */,
 				52AB6FC666AD708129DDB260 /* Theme.swift */,
 			);
@@ -144,6 +149,7 @@
 				54675798418E57FEB9BB9346 /* LogsView.swift */,
 				47945FE0D0E2787FFBC52AB4 /* MCPView.swift */,
 				614BBDED23349D188AC70E2E /* RootView.swift */,
+				6725D89F9EEBE4826D134840 /* ScriptRunView.swift */,
 				4D579066E91DC06EBFFEB72E /* ScriptsView.swift */,
 				28893B016AEA4A4FB11D1D1C /* SettingsView.swift */,
 				08144B3F163D2BDD49D35A2C /* SubscriptionsView.swift */,
@@ -237,6 +243,7 @@
 				9C25E6F9937A7A60CAB4DB63 /* KeychainStore.swift in Sources */,
 				E0FE85D302ED973C136BA943 /* MCPServer.swift in Sources */,
 				EB7646FED35B115AA369335F /* Models.swift in Sources */,
+				F17D67F63B9312BAD74B4F28 /* SockJSClient.swift in Sources */,
 				66C43CE95EAEC7993D07EFE0 /* TLSManager.swift in Sources */,
 				0084A7AEC913EFA6E536DFEA /* Theme.swift in Sources */,
 				6EF39DE5F01DF491A15DB20A /* AppsView.swift in Sources */,
@@ -252,6 +259,7 @@
 				1A7513DD9AB5D19BA5D36855 /* LogsView.swift in Sources */,
 				15CAB16F1DC8D25DB20E0F8D /* MCPView.swift in Sources */,
 				3C4442E0BE6A9268949545F8 /* RootView.swift in Sources */,
+				2239D5E6851E1B90B423DE08 /* ScriptRunView.swift in Sources */,
 				B32763B53DBB59AD42633CF8 /* ScriptsView.swift in Sources */,
 				3B1A70A5270126BF7E777C7D /* SettingsView.swift in Sources */,
 				9347254449590703BC1613F8 /* SubscriptionsView.swift in Sources */,
