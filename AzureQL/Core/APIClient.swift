@@ -192,8 +192,7 @@ final class APIClient {
         } catch {
             // Some endpoints return data as plain string; try String fallback
             if T.self == String.self {
-                struct SEnv: Decodable { var code: Int; var data: String?; var message: String? }
-                if let env = try? decoder.decode(SEnv.self, from: data) {
+                if let env = try? decoder.decode(APIEnvelope<String>.self, from: data) {
                     if env.code != 200 { throw APIError.server(code: env.code, message: env.message ?? "") }
                     return (env.data ?? "") as! T
                 }
