@@ -1,0 +1,332 @@
+import SwiftUI
+
+struct CronsView: View {
+    @EnvironmentObject var appState: AppState
+    @State private var crons: [CronItem] = []
+    @State private var search = ""
+    @State private var errorText: String? = nil
+    @State private var isLoading = false
+    @State private var showEditor = false
+    @State private var editing: CronItem? = nil
+    @State private var filterStatus: Int? = nil   // nil all, 0 running, 1 idle, 5 disabled
+    @State private var selection = Set<Int>()
+    @State private var editMode: EditMode = .inactive
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                Picker("状态", selection: $filterStatus) {
+                    Text("全部").tag(Int?.none)
+                    Text("运行中").tag(Int?.some(0))
+                    Text("空闲").tag(Int?.some(1))
+                    Text("已禁用").tag(Int?.some(5))
+                }
+                .pickerStyle(.segmented)
+                .padding(8)
+
+                if let errorText {
+                    Text(errorText).foregroundColor(.red).font(.subheadline).padding(.horizontal)
+                }
+
+                List(selection: $selection) {
+                    ForEach(filtered) { cron in
+                        NavigationLink {
+                            CronDetailView(cron: cron)
+                        } label: {
+                            CronRow(cron: cron)
+                        }
+                        .tag(cron.id)
+                        .swipeActions(edge: .leading) {
+                            if cron.isRunning {
+                                Button {
+                                    Task { await act { try await $0.stopCrons([cron.id]) } }
+                                } label: { Label("停止", systemImage: "stop.circle") }
+                                .tint(.orange)
+                            } else {
+                                Button {
+                                    Task { await act { try await $0.runCrons([cron.id]) } }
+                                } label: { Label("运行", systemImage: "play.circle") }
+                                .tint(.green)
+                            }
+                        }
+                        .swipeActions(edge: .trailing) {
+                            Button(role: .destructive) {
+                                Task { await act { try await $0.deleteCrons([cron.id]) } }
+                            } label: { Label("删除", systemImage: "trash") }
+                            Button {
+                                editing = cron
+                                showEditor = true
+                            } label: { Label("编辑", systemImage: "pencil") }
+                            if cron.isEnabled {
+                                Button {
+                                    Task { await act { try await $0.disableCrons([cron.id]) } }
+                                } label: { Label("禁用", systemImage: "pause.circle") }
+                            } else {
+                                Button {
+                                    Task { await act { try await $0.enableCrons([cron.id]) } }
+                                } label: { Label("启用", systemImage: "checkmark.circle") }
+                            }
+                        }
+                    }
+                }
+                .listStyle(.plain)
+                .environment(\.editMode, $editMode)
+
+                if editMode == .active && !selection.isEmpty {
+                    batchBar
+                }
+            }
+            .navigationTitle("定时任务")
+            .searchable(text: $search, prompt: "搜索任务")
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    EditButton()
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button {
+                        editing = nil
+                        showEditor = true
+                    } label: { Image(systemName: "plus") }
+                }
+            }
+            .refreshable { await load() }
+            .task { await load() }
+            .sheet(isPresented: $showEditor) {
+                CronEditView(cron: editing) { await load() }
+            }
+            .overlay {
+                if isLoading && crons.isEmpty { ProgressView() }
+            }
+        }
+    }
+
+    private var batchBar: some View {
+        HStack(spacing: 16) {
+            Button("运行") { Task { await act { try await $0.runCrons(Array(selection)) } } }
+            Button("停止") { Task { await act { try await $0.stopCrons(Array(selection)) } } }
+            Button("启用") { Task { await act { try await $0.enableCrons(Array(selection)) } } }
+            Button("禁用") { Task { await act { try await $0.disableCrons(Array(selection)) } } }
+            Button("删除", role: .destructive) { Task { await act { try await $0.deleteCrons(Array(selection)) } } }
+        }
+        .font(.subheadline)
+        .padding(10)
+        .background(Color(.secondarySystemBackground))
+    }
+
+    private var filtered: [CronItem] {
+        crons.filter { c in
+            (filterStatus == nil || c.status == filterStatus) &&
+            (search.isEmpty || c.name.localizedCaseInsensitiveContains(search) || c.command.localizedCaseInsensitiveContains(search))
+        }
+        .sorted { ($0.isPinned > $1.isPinned) || ($0.isPinned == $1.isPinned && $0.name < $1.name) }
+    }
+
+    private func load() async {
+        guard let api = appState.api else { return }
+        if crons.isEmpty, let pid = appState.currentProfileID,
+           let cached = CacheStore.load([CronItem].self, profileID: pid, key: "crons") {
+            crons = cached
+        }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            crons = try await api.listCrons()
+            if let pid = appState.currentProfileID { CacheStore.save(crons, profileID: pid, key: "crons") }
+            errorText = nil
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+
+    private func act(_ op: (APIClient) async throws -> Void) async {
+        guard let api = appState.api else { return }
+        do {
+            try await op(api)
+            await load()
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+}
+
+struct CronRow: View {
+    var cron: CronItem
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                if cron.isPinned == 1 {
+                    Image(systemName: "pin.fill").font(.caption).foregroundColor(.orange)
+                }
+                Text(cron.name.isEmpty ? cron.command : cron.name)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+                Spacer()
+                Text(cron.statusText)
+                    .font(.caption2)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(statusColor.opacity(0.15))
+                    .foregroundColor(statusColor)
+                    .cornerRadius(6)
+            }
+            Text(cron.command).font(.caption).foregroundColor(.secondary).lineLimit(1)
+            HStack(spacing: 10) {
+                Label(cron.schedule, systemImage: "clock").font(.caption2).foregroundColor(.secondary)
+                if let t = cron.lastRunningTime {
+                    Text("上次：\(formatDateTime(t))").font(.caption2).foregroundColor(.secondary)
+                }
+                if let d = cron.lastExecutionTime {
+                    Text("耗时：\(formatDuration(d))").font(.caption2).foregroundColor(.secondary)
+                }
+            }
+        }
+        .padding(.vertical, 2)
+    }
+    private var statusColor: Color {
+        switch cron.status {
+        case 0: return .green
+        case 5: return .red
+        default: return .gray
+        }
+    }
+}
+
+struct CronDetailView: View {
+    @EnvironmentObject var appState: AppState
+    var cron: CronItem
+    @State private var errorText: String? = nil
+
+    var body: some View {
+        List {
+            Section("任务") {
+                LabeledContent("名称", value: cron.name)
+                LabeledContent("命令", value: cron.command)
+                LabeledContent("定时规则", value: cron.schedule)
+                if !cron.extraSchedules.isEmpty {
+                    LabeledContent("附加规则", value: cron.extraSchedules.map(\.schedule).joined(separator: ", "))
+                }
+                LabeledContent("状态", value: cron.statusText)
+                if !cron.labels.isEmpty {
+                    LabeledContent("标签", value: cron.labels.joined(separator: ", "))
+                }
+                if !cron.taskBefore.isEmpty { LabeledContent("前置任务", value: cron.taskBefore) }
+                if !cron.taskAfter.isEmpty { LabeledContent("后置任务", value: cron.taskAfter) }
+                if let t = cron.lastRunningTime { LabeledContent("上次运行", value: formatDateTime(t)) }
+                if let d = cron.lastExecutionTime { LabeledContent("上次耗时", value: formatDuration(d)) }
+            }
+            Section("操作") {
+                if cron.isRunning {
+                    Button("停止", role: .destructive) { Task { await act { try await $0.stopCrons([cron.id]) } } }
+                } else {
+                    Button("立即运行") { Task { await act { try await $0.runCrons([cron.id]) } } }
+                }
+                if cron.isEnabled {
+                    Button("禁用") { Task { await act { try await $0.disableCrons([cron.id]) } } }
+                } else {
+                    Button("启用") { Task { await act { try await $0.enableCrons([cron.id]) } } }
+                }
+                if cron.isPinned == 1 {
+                    Button("取消置顶") { Task { await act { try await $0.unpinCrons([cron.id]) } } }
+                } else {
+                    Button("置顶") { Task { await act { try await $0.pinCrons([cron.id]) } } }
+                }
+            }
+            Section {
+                NavigationLink("查看日志") {
+                    LogView(title: "任务日志") {
+                        guard let api = appState.api else { throw APIError.notLoggedIn }
+                        return try await api.cronLog(cron.id)
+                    }
+                }
+            }
+            if let errorText {
+                Section { Text(errorText).foregroundColor(.red) }
+            }
+        }
+        .navigationTitle(cron.name.isEmpty ? "任务详情" : cron.name)
+    }
+
+    private func act(_ op: (APIClient) async throws -> Void) async {
+        guard let api = appState.api else { return }
+        do { try await op(api) } catch { errorText = error.localizedDescription }
+    }
+}
+
+struct CronEditView: View {
+    @EnvironmentObject var appState: AppState
+    @Environment(\.dismiss) var dismiss
+    var cron: CronItem?
+    var onSaved: () async -> Void
+
+    @State private var name = ""
+    @State private var command = ""
+    @State private var schedule = ""
+    @State private var labelsText = ""
+    @State private var taskBefore = ""
+    @State private var taskAfter = ""
+    @State private var extraSchedulesText = ""
+    @State private var errorText: String? = nil
+    @State private var isSaving = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("基本") {
+                    TextField("名称", text: $name)
+                    TextField("命令，如 task sign.js", text: $command)
+                        .autocapitalization(.none).disableAutocorrection(true)
+                    TextField("定时规则，如 0 8 * * *", text: $schedule)
+                        .autocapitalization(.none).disableAutocorrection(true)
+                }
+                Section("高级") {
+                    TextField("标签（逗号分隔）", text: $labelsText)
+                    TextField("附加定时规则（每行一条）", text: $extraSchedulesText, axis: .vertical)
+                        .autocapitalization(.none).disableAutocorrection(true)
+                    TextField("前置任务命令", text: $taskBefore)
+                        .autocapitalization(.none).disableAutocorrection(true)
+                    TextField("后置任务命令", text: $taskAfter)
+                        .autocapitalization(.none).disableAutocorrection(true)
+                }
+                if let errorText {
+                    Section { Text(errorText).foregroundColor(.red) }
+                }
+            }
+            .navigationTitle(cron == nil ? "新建任务" : "编辑任务")
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("保存") { Task { await save() } }.disabled(isSaving)
+                }
+            }
+            .onAppear {
+                if let c = cron {
+                    name = c.name
+                    command = c.command
+                    schedule = c.schedule
+                    labelsText = c.labels.joined(separator: ",")
+                    taskBefore = c.taskBefore
+                    taskAfter = c.taskAfter
+                    extraSchedulesText = c.extraSchedules.map(\.schedule).joined(separator: "\n")
+                }
+            }
+        }
+    }
+
+    private func save() async {
+        guard let api = appState.api else { return }
+        isSaving = true
+        defer { isSaving = false }
+        let labels = labelsText.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let extras = extraSchedulesText.split(separator: "\n").map { ExtraSchedule(schedule: $0.trimmingCharacters(in: .whitespaces)) }.filter { !$0.schedule.isEmpty }
+        let payload = CronPayload(id: cron?.id, name: name, command: command, schedule: schedule,
+                                  labels: labels, extraSchedules: extras,
+                                  taskBefore: taskBefore, taskAfter: taskAfter)
+        do {
+            if cron == nil { _ = try await api.createCron(payload) }
+            else { _ = try await api.updateCron(payload) }
+            await onSaved()
+            dismiss()
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+}

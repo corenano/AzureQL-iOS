@@ -1,0 +1,427 @@
+import Foundation
+
+enum APIError: LocalizedError {
+    case invalidURL
+    case notLoggedIn
+    case twoFactorRequired
+    case server(code: Int, message: String)
+    case network(String)
+    case decoding(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidURL: return "服务器地址无效"
+        case .notLoggedIn: return "尚未登录"
+        case .twoFactorRequired: return "需要两步验证"
+        case .server(let code, let message): return message.isEmpty ? "服务器错误（\(code)）" : message
+        case .network(let m): return "网络错误：\(m)"
+        case .decoding(let m): return "数据解析失败：\(m)"
+        }
+    }
+}
+
+/// Qinglong API client. Supports both auth systems:
+/// - password mode: /api/* with panel JWT (login + optional 2FA)
+/// - openAPI mode: /open/* with app token from client_id/client_secret
+final class APIClient {
+    private(set) var profile: ServerProfile
+    private var token: String?
+    private var tokenExpiry: Date?
+    private let tlsDelegate = TLSDelegate()
+    private lazy var session: URLSession = {
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 30
+        cfg.timeoutIntervalForResource = 120
+        return URLSession(configuration: cfg, delegate: tlsDelegate, delegateQueue: nil)
+    }()
+
+    init(profile: ServerProfile) {
+        self.profile = profile
+        configureTLS()
+    }
+
+    func updateProfile(_ p: ServerProfile) {
+        profile = p
+        token = nil
+        tokenExpiry = nil
+        configureTLS()
+    }
+
+    private func configureTLS() {
+        tlsDelegate.profileID = profile.id
+        tlsDelegate.useMTLS = profile.useMTLS
+        tlsDelegate.usePrivateCA = profile.usePrivateCA
+        tlsDelegate.certPassword = KeychainStore.get(KeychainStore.certPasswordKey(profile.id)) ?? ""
+    }
+
+    var isLoggedIn: Bool { token != nil }
+
+    private var baseURL: URL? {
+        var s = profile.baseURL.trimmingCharacters(in: .whitespaces)
+        while s.hasSuffix("/") { s.removeLast() }
+        if !s.hasPrefix("http://") && !s.hasPrefix("https://") { s = "https://" + s }
+        return URL(string: s)
+    }
+
+    private var apiPrefix: String { profile.authMode == .password ? "/api" : "/open" }
+
+    // MARK: - Auth
+
+    func login(password: String, twoFactorCode: String? = nil) async throws {
+        guard profile.authMode == .password else { return }
+        let body: [String: String] = ["username": profile.username, "password": password]
+        do {
+            let result: LoginResult = try await rawRequest(
+                path: "/api/user/login", method: "POST", jsonBody: body, authorized: false)
+            if let t = result.token, !t.isEmpty {
+                token = t
+                return
+            }
+            throw APIError.twoFactorRequired
+        } catch let e as APIError {
+            if case .server(_, let msg) = e, msg.contains("两步") || msg.lowercased().contains("two") {
+                throw APIError.twoFactorRequired
+            }
+            throw e
+        }
+    }
+
+    func loginTwoFactor(password: String, code: String) async throws {
+        let body: [String: String] = ["username": profile.username, "password": password, "code": code]
+        let result: LoginResult = try await rawRequest(
+            path: "/api/user/two-factor/login", method: "PUT", jsonBody: body, authorized: false)
+        guard let t = result.token, !t.isEmpty else {
+            throw APIError.server(code: 401, message: "两步验证登录失败")
+        }
+        token = t
+    }
+
+    func logout() async {
+        if profile.authMode == .password {
+            let _: EmptyData? = try? await request(path: "/user/logout", method: "POST")
+        }
+        token = nil
+        tokenExpiry = nil
+    }
+
+    private func ensureToken() async throws -> String {
+        if let t = token {
+            if let exp = tokenExpiry, exp < Date() {
+                // expired open token: refresh below
+            } else {
+                return t
+            }
+        }
+        switch profile.authMode {
+        case .password:
+            guard let pwd = KeychainStore.get(KeychainStore.passwordKey(profile.id)) else {
+                throw APIError.notLoggedIn
+            }
+            try await login(password: pwd)
+            guard let t = token else { throw APIError.notLoggedIn }
+            return t
+        case .openAPI:
+            guard let secret = KeychainStore.get(KeychainStore.secretKey(profile.id)) else {
+                throw APIError.notLoggedIn
+            }
+            guard let base = baseURL else { throw APIError.invalidURL }
+            var comps = URLComponents(url: base.appendingPathComponent("/open/auth/token"), resolvingAgainstBaseURL: false)!
+            comps.queryItems = [
+                URLQueryItem(name: "client_id", value: profile.clientID),
+                URLQueryItem(name: "client_secret", value: secret),
+            ]
+            guard let url = comps.url else { throw APIError.invalidURL }
+            let result: OpenTokenResult = try await perform(url: url, method: "GET", body: nil, authorized: false)
+            token = result.token
+            if let exp = result.expiration {
+                tokenExpiry = Date(timeIntervalSince1970: exp)
+            }
+            return result.token
+        }
+    }
+
+    // MARK: - Core request plumbing
+
+    private func perform<T: Decodable>(url: URL, method: String, body: Data?, authorized: Bool) async throws -> T {
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("AzureQL-iOS/1.0", forHTTPHeaderField: "User-Agent")
+        if authorized {
+            let t = try await ensureToken()
+            req.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization")
+        }
+        req.httpBody = body
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: req)
+        } catch {
+            throw APIError.network(error.localizedDescription)
+        }
+        if let http = response as? HTTPURLResponse, http.statusCode == 401, authorized {
+            // token may have expired: clear and retry once
+            token = nil
+            tokenExpiry = nil
+            let t = try await ensureToken()
+            req.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization")
+            do {
+                let (d2, _) = try await session.data(for: req)
+                return try decodeEnvelope(d2)
+            } catch let e as APIError {
+                throw e
+            } catch {
+                throw APIError.network(error.localizedDescription)
+            }
+        }
+        return try decodeEnvelope(data)
+    }
+
+    private func decodeEnvelope<T: Decodable>(_ data: Data) throws -> T {
+        let decoder = JSONDecoder()
+        do {
+            let env = try decoder.decode(APIEnvelope<T>.self, from: data)
+            if env.code != 200 {
+                throw APIError.server(code: env.code, message: env.message ?? "")
+            }
+            if let d = env.data { return d }
+            if T.self == EmptyData.self { return EmptyData() as! T }
+            throw APIError.decoding("empty data")
+        } catch let e as APIError {
+            throw e
+        } catch {
+            // Some endpoints return data as plain string; try String fallback
+            if T.self == String.self {
+                struct SEnv: Decodable { var code: Int; var data: String?; var message: String? }
+                if let env = try? decoder.decode(SEnv.self, from: data) {
+                    if env.code != 200 { throw APIError.server(code: env.code, message: env.message ?? "") }
+                    return (env.data ?? "") as! T
+                }
+            }
+            throw APIError.decoding(error.localizedDescription)
+        }
+    }
+
+    /// Request with full path (used for auth endpoints).
+    private func rawRequest<T: Decodable, B: Encodable>(path: String, method: String, jsonBody: B?, authorized: Bool) async throws -> T {
+        guard let base = baseURL else { throw APIError.invalidURL }
+        let url = base.appendingPathComponent(path)
+        var bodyData: Data? = nil
+        if let b = jsonBody { bodyData = try? JSONEncoder().encode(b) }
+        return try await perform(url: url, method: method, body: bodyData, authorized: authorized)
+    }
+
+    /// Request relative to the active API prefix (/api or /open).
+    func request<T: Decodable>(path: String, method: String = "GET", query: [String: String] = [:]) async throws -> T {
+        guard let base = baseURL else { throw APIError.invalidURL }
+        var comps = URLComponents(url: base.appendingPathComponent(apiPrefix + path), resolvingAgainstBaseURL: false)!
+        if !query.isEmpty {
+            comps.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
+        }
+        guard let url = comps.url else { throw APIError.invalidURL }
+        return try await perform(url: url, method: method, body: nil, authorized: true)
+    }
+
+    func request<T: Decodable, B: Encodable>(path: String, method: String, jsonBody: B) async throws -> T {
+        guard let base = baseURL else { throw APIError.invalidURL }
+        let url = base.appendingPathComponent(apiPrefix + path)
+        let bodyData = try? JSONEncoder().encode(jsonBody)
+        return try await perform(url: url, method: method, body: bodyData, authorized: true)
+    }
+
+    /// Panel-only request (/api) regardless of auth mode (apps, dashboard, user).
+    func panelRequest<T: Decodable>(path: String, method: String = "GET", query: [String: String] = [:]) async throws -> T {
+        guard let base = baseURL else { throw APIError.invalidURL }
+        var comps = URLComponents(url: base.appendingPathComponent("/api" + path), resolvingAgainstBaseURL: false)!
+        if !query.isEmpty { comps.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) } }
+        guard let url = comps.url else { throw APIError.invalidURL }
+        return try await perform(url: url, method: method, body: nil, authorized: true)
+    }
+
+    func panelRequest<T: Decodable, B: Encodable>(path: String, method: String, jsonBody: B) async throws -> T {
+        guard let base = baseURL else { throw APIError.invalidURL }
+        let url = base.appendingPathComponent("/api" + path)
+        let bodyData = try? JSONEncoder().encode(jsonBody)
+        return try await perform(url: url, method: method, body: bodyData, authorized: true)
+    }
+
+    // MARK: - Crons
+
+    func listCrons(search: String = "") async throws -> [CronItem] {
+        let paged: PagedList<CronItem> = try await request(path: "/crons", query: search.isEmpty ? [:] : ["searchValue": search])
+        return paged.data
+    }
+    func createCron(_ p: CronPayload) async throws -> CronItem { try await request(path: "/crons", method: "POST", jsonBody: p) }
+    func updateCron(_ p: CronPayload) async throws -> CronItem { try await request(path: "/crons", method: "PUT", jsonBody: p) }
+    func deleteCrons(_ ids: [Int]) async throws { let _: EmptyData = try await request(path: "/crons", method: "DELETE", jsonBody: ids) }
+    func runCrons(_ ids: [Int]) async throws { let _: EmptyData = try await request(path: "/crons/run", method: "PUT", jsonBody: ids) }
+    func stopCrons(_ ids: [Int]) async throws { let _: EmptyData = try await request(path: "/crons/stop", method: "PUT", jsonBody: ids) }
+    func enableCrons(_ ids: [Int]) async throws { let _: EmptyData = try await request(path: "/crons/enable", method: "PUT", jsonBody: ids) }
+    func disableCrons(_ ids: [Int]) async throws { let _: EmptyData = try await request(path: "/crons/disable", method: "PUT", jsonBody: ids) }
+    func pinCrons(_ ids: [Int]) async throws { let _: EmptyData = try await request(path: "/crons/pin", method: "PUT", jsonBody: ids) }
+    func unpinCrons(_ ids: [Int]) async throws { let _: EmptyData = try await request(path: "/crons/unpin", method: "PUT", jsonBody: ids) }
+    func cronLog(_ id: Int) async throws -> String { try await request(path: "/crons/\(id)/log") }
+    func listCronViews() async throws -> [CronView] { try await request(path: "/crons/views") }
+    func createCronView(_ v: CronView) async throws { let _: EmptyData = try await request(path: "/crons/views", method: "POST", jsonBody: v) }
+    func deleteCronView(_ id: Int) async throws { let _: EmptyData = try await request(path: "/crons/views", method: "DELETE", jsonBody: [id]) }
+
+    // MARK: - Envs
+
+    func listEnvs(search: String = "") async throws -> [EnvItem] {
+        try await request(path: "/envs", query: search.isEmpty ? [:] : ["searchValue": search])
+    }
+    func createEnvs(_ items: [EnvPayload]) async throws { let _: EmptyData = try await request(path: "/envs", method: "POST", jsonBody: items) }
+    func updateEnv(_ p: EnvPayload) async throws { let _: EmptyData = try await request(path: "/envs", method: "PUT", jsonBody: p) }
+    func deleteEnvs(_ ids: [Int]) async throws { let _: EmptyData = try await request(path: "/envs", method: "DELETE", jsonBody: ids) }
+    func enableEnvs(_ ids: [Int]) async throws { let _: EmptyData = try await request(path: "/envs/enable", method: "PUT", jsonBody: ids) }
+    func disableEnvs(_ ids: [Int]) async throws { let _: EmptyData = try await request(path: "/envs/disable", method: "PUT", jsonBody: ids) }
+    func moveEnv(ids: [Int], toIndex: Int) async throws {
+        struct Move: Encodable { var ids: [Int]; var toIndex: Int }
+        let _: EmptyData = try await request(path: "/envs/move", method: "PUT", jsonBody: Move(ids: ids, toIndex: toIndex))
+    }
+
+    // MARK: - Subscriptions
+
+    func listSubscriptions() async throws -> [SubscriptionItem] {
+        let paged: PagedList<SubscriptionItem> = try await request(path: "/subscriptions")
+        return paged.data
+    }
+    func createSubscription(_ p: SubscriptionPayload) async throws { let _: EmptyData = try await request(path: "/subscriptions", method: "POST", jsonBody: p) }
+    func updateSubscription(_ p: SubscriptionPayload) async throws { let _: EmptyData = try await request(path: "/subscriptions", method: "PUT", jsonBody: p) }
+    func deleteSubscriptions(_ ids: [Int]) async throws { let _: EmptyData = try await request(path: "/subscriptions", method: "DELETE", jsonBody: ids) }
+    func runSubscriptions(_ ids: [Int]) async throws { let _: EmptyData = try await request(path: "/subscriptions/run", method: "PUT", jsonBody: ids) }
+    func stopSubscriptions(_ ids: [Int]) async throws { let _: EmptyData = try await request(path: "/subscriptions/stop", method: "PUT", jsonBody: ids) }
+    func enableSubscriptions(_ ids: [Int]) async throws { let _: EmptyData = try await request(path: "/subscriptions/enable", method: "PUT", jsonBody: ids) }
+    func disableSubscriptions(_ ids: [Int]) async throws { let _: EmptyData = try await request(path: "/subscriptions/disable", method: "PUT", jsonBody: ids) }
+    func subscriptionLog(_ id: Int) async throws -> String { try await request(path: "/subscriptions/\(id)/log") }
+
+    // MARK: - Scripts
+
+    func listScripts() async throws -> [ScriptNode] { try await request(path: "/scripts") }
+    func scriptContent(filename: String, path: String) async throws -> String {
+        try await request(path: "/scripts/\(filename.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? filename)",
+                          query: path.isEmpty ? [:] : ["path": path])
+    }
+    func saveScript(_ p: ScriptSavePayload) async throws { let _: EmptyData = try await request(path: "/scripts", method: "POST", jsonBody: p) }
+    func deleteScript(_ p: ScriptRefPayload) async throws { let _: EmptyData = try await request(path: "/scripts", method: "DELETE", jsonBody: p) }
+    func renameScript(_ p: ScriptRenamePayload) async throws { let _: EmptyData = try await request(path: "/scripts/rename", method: "PUT", jsonBody: p) }
+    func runScript(_ p: ScriptRefPayload) async throws -> Int { try await request(path: "/scripts/run", method: "PUT", jsonBody: p) }
+    func stopScript(_ p: ScriptRefPayload) async throws { let _: EmptyData = try await request(path: "/scripts/stop", method: "PUT", jsonBody: p) }
+
+    // MARK: - Dependencies
+
+    func listDependencies(type: Int? = nil, search: String = "") async throws -> [DependencyItem] {
+        var q: [String: String] = [:]
+        if let t = type { q["type"] = String(t) }
+        if !search.isEmpty { q["searchValue"] = search }
+        let paged: PagedList<DependencyItem> = try await request(path: "/dependencies", query: q)
+        return paged.data
+    }
+    func createDependencies(_ items: [DependencyPayload]) async throws { let _: EmptyData = try await request(path: "/dependencies", method: "POST", jsonBody: items) }
+    func deleteDependencies(_ ids: [Int]) async throws { let _: EmptyData = try await request(path: "/dependencies", method: "DELETE", jsonBody: ids) }
+    func forceDeleteDependencies(_ ids: [Int]) async throws { let _: EmptyData = try await request(path: "/dependencies/force-delete", method: "PUT", jsonBody: ids) }
+    func reinstallDependencies(_ ids: [Int]) async throws { let _: EmptyData = try await request(path: "/dependencies/reinstall", method: "PUT", jsonBody: ids) }
+    func dependencyLog(_ id: Int) async throws -> String { try await request(path: "/dependencies/\(id)/log") }
+
+    // MARK: - Configs
+
+    func listConfigs() async throws -> [String] { try await request(path: "/configs") }
+    func configContent(_ name: String) async throws -> String {
+        try await request(path: "/configs/\(name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name)")
+    }
+    func saveConfig(_ p: ConfigSavePayload) async throws { let _: EmptyData = try await request(path: "/configs/save", method: "POST", jsonBody: p) }
+
+    // MARK: - Logs
+
+    func listLogs() async throws -> [LogNode] { try await request(path: "/logs") }
+    func logContent(_ path: String) async throws -> String {
+        let encoded = path.split(separator: "/").map { $0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String($0) }.joined(separator: "/")
+        return try await request(path: "/logs/\(encoded)")
+    }
+
+    // MARK: - System
+
+    func systemInfo() async throws -> SystemInfo { try await request(path: "/system") }
+    func sendNotify(title: String, content: String) async throws {
+        struct N: Encodable { var title: String; var content: String }
+        let _: EmptyData = try await request(path: "/system/notify", method: "PUT", jsonBody: N(title: title, content: content))
+    }
+    func systemConfig() async throws -> SystemConfig { try await panelRequest(path: "/system/config") }
+    func updateSystemConfig(_ c: SystemConfig) async throws { let _: EmptyData = try await panelRequest(path: "/system/config", method: "PUT", jsonBody: c) }
+    func runCommand(_ command: String) async throws -> String {
+        struct C: Encodable { var command: String }
+        return try await panelRequest(path: "/system/command", method: "POST", jsonBody: C(command: command))
+    }
+    func checkUpdate() async throws -> SystemInfo { try await panelRequest(path: "/system/update") }
+    func doUpdate() async throws { let _: EmptyData = try await panelRequest(path: "/system/update", method: "PUT", jsonBody: EmptyData()) }
+
+    // MARK: - Dashboard (panel)
+
+    func dashboardOverview() async throws -> DashboardOverview { try await panelRequest(path: "/dashboard/overview") }
+    func dashboardTrend(days: Int = 7) async throws -> [TrendPoint] { try await panelRequest(path: "/dashboard/trend", query: ["days": String(days)]) }
+    func dashboardTopTime() async throws -> [TopTask] { try await panelRequest(path: "/dashboard/top-time") }
+    func dashboardTopCount() async throws -> [TopTask] { try await panelRequest(path: "/dashboard/top-count") }
+    func dashboardRuntime() async throws -> RuntimeInfo { try await panelRequest(path: "/dashboard/runtime") }
+    func dashboardLabels() async throws -> [LabelStat] { try await panelRequest(path: "/dashboard/labels") }
+    func dashboardSystem() async throws -> RuntimeInfo { try await panelRequest(path: "/dashboard/system") }
+
+    // MARK: - User (panel)
+
+    func userInfo() async throws -> UserInfo { try await panelRequest(path: "/user/") }
+    func updatePassword(newPassword: String) async throws {
+        struct U: Encodable { var password: String }
+        let _: EmptyData = try await panelRequest(path: "/user/update", method: "PUT", jsonBody: U(password: newPassword))
+    }
+    func loginLogs() async throws -> [LoginLogItem] { try await panelRequest(path: "/user/login-log") }
+    func twoFactorInit() async throws -> TwoFactorInit { try await panelRequest(path: "/user/two-factor/init") }
+    func twoFactorActive(code: String) async throws {
+        struct C: Encodable { var code: String }
+        let _: EmptyData = try await panelRequest(path: "/user/two-factor/active", method: "PUT", jsonBody: C(code: code))
+    }
+    func twoFactorDeactive(code: String) async throws {
+        struct C: Encodable { var code: String }
+        let _: EmptyData = try await panelRequest(path: "/user/two-factor/deactive", method: "PUT", jsonBody: C(code: code))
+    }
+    func notificationConfig() async throws -> NotificationConfig { try await panelRequest(path: "/user/notification") }
+    func updateNotificationConfig(_ c: NotificationConfig) async throws { let _: EmptyData = try await panelRequest(path: "/user/notification", method: "PUT", jsonBody: c) }
+
+    // MARK: - Apps (panel)
+
+    func listApps() async throws -> [AppItem] { try await panelRequest(path: "/apps") }
+    func createApp(_ p: AppPayload) async throws -> AppItem { try await panelRequest(path: "/apps", method: "POST", jsonBody: p) }
+    func updateApp(_ p: AppPayload) async throws { let _: EmptyData = try await panelRequest(path: "/apps", method: "PUT", jsonBody: p) }
+    func deleteApps(_ ids: [Int]) async throws { let _: EmptyData = try await panelRequest(path: "/apps", method: "DELETE", jsonBody: ids) }
+    func resetAppSecret(_ id: Int) async throws -> AppItem { try await panelRequest(path: "/apps/\(id)/reset-secret", method: "PUT", jsonBody: EmptyData()) }
+
+    // MARK: - Backup (panel data export/import)
+
+    func exportData() async throws -> Data {
+        // POST /api/system/data/export returns a zip stream in newer panels.
+        guard let base = baseURL else { throw APIError.invalidURL }
+        let url = base.appendingPathComponent("/api/system/data/export")
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("Bearer \(try await ensureToken())", forHTTPHeaderField: "Authorization")
+        let (data, _) = try await session.data(for: req)
+        return data
+    }
+
+    func importData(_ data: Data, filename: String) async throws {
+        guard let base = baseURL else { throw APIError.invalidURL }
+        let url = base.appendingPathComponent("/api/system/data/import")
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("Bearer \(try await ensureToken())", forHTTPHeaderField: "Authorization")
+        let boundary = "Boundary-\(UUID().uuidString)"
+        req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        var body = Data()
+        body.append("--\(boundary)\r\n".data(using: .utf8)!)
+        body.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\n".data(using: .utf8)!)
+        body.append("Content-Type: application/octet-stream\r\n\r\n".data(using: .utf8)!)
+        body.append(data)
+        body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
+        req.httpBody = body
+        let (respData, _) = try await session.data(for: req)
+        let _: EmptyData = try decodeEnvelope(respData)
+    }
+}
