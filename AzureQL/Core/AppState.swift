@@ -18,6 +18,9 @@ final class AppState: ObservableObject {
         loadProfiles()
         if let id = currentProfileID, let p = profiles.first(where: { $0.id == id }) {
             api = APIClient(profile: p)
+            // A still-valid saved token means we are already logged in:
+            // skip the login screen and avoid a fresh login alert.
+            if api?.hasValidToken == true { isLoggedIn = true }
         }
     }
 
@@ -65,6 +68,8 @@ final class AppState: ObservableObject {
         KeychainStore.delete(KeychainStore.passwordKey(p.id))
         KeychainStore.delete(KeychainStore.secretKey(p.id))
         KeychainStore.delete(KeychainStore.certPasswordKey(p.id))
+        KeychainStore.delete(KeychainStore.tokenKey(p.id))
+        KeychainStore.delete(KeychainStore.tokenExpiryKey(p.id))
         TLSManager.shared.removeCert(profileID: p.id)
         TLSManager.shared.removeCA(profileID: p.id)
         if currentProfileID == p.id {
@@ -91,6 +96,15 @@ final class AppState: ObservableObject {
         guard let p = currentProfile else { return }
         if api == nil { api = APIClient(profile: p) }
         guard let api else { return }
+        // Keep the existing session when the saved token is still valid;
+        // only perform a real login when there is none (or a 2FA code
+        // was supplied). Requests re-login silently on a 401 anyway.
+        if twoFactorCode == nil, api.hasValidToken {
+            isLoggedIn = true
+            needsTwoFactor = false
+            loginError = nil
+            return
+        }
         loginError = nil
         do {
             switch p.authMode {

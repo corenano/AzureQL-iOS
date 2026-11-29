@@ -5,7 +5,7 @@ struct AppsView: View {
     @State private var apps: [AppItem] = []
     @State private var errorText: String? = nil
     @State private var isLoading = false
-    @State private var showEditor = false
+    @State private var showNew = false
     @State private var editing: AppItem? = nil
 
     var body: some View {
@@ -31,7 +31,6 @@ struct AppsView: View {
                         } label: { Label("删除", systemImage: "trash") }
                         Button {
                             editing = app
-                            showEditor = true
                         } label: { Label("编辑", systemImage: "pencil") }
                     }
                 }
@@ -42,15 +41,17 @@ struct AppsView: View {
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 Button {
-                    editing = nil
-                    showEditor = true
+                    showNew = true
                 } label: { Image(systemName: "plus") }
             }
         }
         .refreshable { await load() }
         .task { await load() }
-        .sheet(isPresented: $showEditor) {
-            AppEditView(app: editing) { await load() }
+        .sheet(item: $editing) { item in
+            AppEditView(app: item) { await load() }
+        }
+        .sheet(isPresented: $showNew) {
+            AppEditView(app: nil) { await load() }
         }
         .overlay {
             if isLoading && apps.isEmpty { ProgressView() }

@@ -208,12 +208,14 @@ struct CronItem: Codable, Identifiable, Hashable {
     }
 
     var isRunning: Bool { status == 0 }
-    var isEnabled: Bool { status != 5 && isDisabled == 0 }
+    // Qinglong CrontabStatus: running=0, idle=1, disabled=2, queued=3.
+    var isEnabled: Bool { status != 2 && isDisabled == 0 }
     var statusText: String {
         switch status {
         case 0: return "运行中"
-        case 5: return "已禁用"
-        default: return "空闲"
+        case 2: return "已禁用"
+        case 3: return "排队中"
+        default: return isDisabled == 1 ? "已禁用" : "空闲"
         }
     }
 }
@@ -636,9 +638,11 @@ struct LogNode: Decodable, Identifiable, Hashable {
     var type: String = "file"
     var parent: String = ""
     var children: [LogNode]? = nil
-    var id: String { parent.isEmpty ? key : parent + "/" + key }
+    var id: String { fullPath }
     var isDirectory: Bool { type == "directory" }
-    var fullPath: String { parent.isEmpty ? key : parent + "/" + key }
+    // readDirs already puts the full relative path in `key`
+    // (path.join(relativePath, name)); `parent` is just the containing dir.
+    var fullPath: String { key.isEmpty ? (parent.isEmpty ? title : parent + "/" + title) : key }
 
     enum CodingKeys: String, CodingKey { case title, key, type, parent, children }
 }

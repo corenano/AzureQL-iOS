@@ -5,7 +5,7 @@ struct SubscriptionsView: View {
     @State private var subs: [SubscriptionItem] = []
     @State private var errorText: String? = nil
     @State private var isLoading = false
-    @State private var showEditor = false
+    @State private var showNew = false
     @State private var editing: SubscriptionItem? = nil
 
     var body: some View {
@@ -56,7 +56,6 @@ struct SubscriptionsView: View {
                         } label: { Label("删除", systemImage: "trash") }
                         Button {
                             editing = sub
-                            showEditor = true
                         } label: { Label("编辑", systemImage: "pencil") }
                         if sub.isEnabled {
                             Button {
@@ -76,15 +75,17 @@ struct SubscriptionsView: View {
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 Button {
-                    editing = nil
-                    showEditor = true
+                    showNew = true
                 } label: { Image(systemName: "plus") }
             }
         }
         .refreshable { await load() }
         .task { await load() }
-        .sheet(isPresented: $showEditor) {
-            SubscriptionEditView(sub: editing) { await load() }
+        .sheet(item: $editing) { item in
+            SubscriptionEditView(sub: item) { await load() }
+        }
+        .sheet(isPresented: $showNew) {
+            SubscriptionEditView(sub: nil) { await load() }
         }
         .overlay {
             if isLoading && subs.isEmpty { ProgressView() }

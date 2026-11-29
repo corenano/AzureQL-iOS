@@ -6,9 +6,9 @@ struct CronsView: View {
     @State private var search = ""
     @State private var errorText: String? = nil
     @State private var isLoading = false
-    @State private var showEditor = false
+    @State private var showNew = false
     @State private var editing: CronItem? = nil
-    @State private var filterStatus: Int? = nil   // nil all, 0 running, 1 idle, 5 disabled
+    @State private var filterStatus: Int? = nil   // nil all, 0 running, 1 idle, 2 disabled
     @State private var selection = Set<Int>()
     @State private var editMode: EditMode = .inactive
 
@@ -19,7 +19,7 @@ struct CronsView: View {
                     Text("全部").tag(Int?.none)
                     Text("运行中").tag(Int?.some(0))
                     Text("空闲").tag(Int?.some(1))
-                    Text("已禁用").tag(Int?.some(5))
+                    Text("已禁用").tag(Int?.some(2))
                 }
                 .pickerStyle(.segmented)
                 .padding(8)
@@ -36,6 +36,7 @@ struct CronsView: View {
                             CronRow(cron: cron)
                         }
                         .tag(cron.id)
+                        .listRowBackground(cron.isEnabled ? Color(.systemBackground) : Color(.secondarySystemBackground))
                         .swipeActions(edge: .leading) {
                             if cron.isRunning {
                                 Button {
@@ -55,7 +56,6 @@ struct CronsView: View {
                             } label: { Label("删除", systemImage: "trash") }
                             Button {
                                 editing = cron
-                                showEditor = true
                             } label: { Label("编辑", systemImage: "pencil") }
                             if cron.isEnabled {
                                 Button {
@@ -84,15 +84,17 @@ struct CronsView: View {
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
-                        editing = nil
-                        showEditor = true
+                        showNew = true
                     } label: { Image(systemName: "plus") }
                 }
             }
             .refreshable { await load() }
             .task { await load() }
-            .sheet(isPresented: $showEditor) {
-                CronEditView(cron: editing) { await load() }
+            .sheet(item: $editing) { item in
+                CronEditView(cron: item) { await load() }
+            }
+            .sheet(isPresented: $showNew) {
+                CronEditView(cron: nil) { await load() }
             }
             .overlay {
                 if isLoading && crons.isEmpty { ProgressView() }
@@ -115,7 +117,15 @@ struct CronsView: View {
 
     private var filtered: [CronItem] {
         crons.filter { c in
-            (filterStatus == nil || c.status == filterStatus) &&
+            let statusOK: Bool
+            switch filterStatus {
+            case .none: statusOK = true
+            case .some(0): statusOK = c.status == 0
+            case .some(1): statusOK = c.status == 1 && c.isEnabled
+            case .some(2): statusOK = !c.isEnabled
+            default: statusOK = true
+            }
+            return statusOK &&
             (search.isEmpty || c.name.localizedCaseInsensitiveContains(search) || c.command.localizedCaseInsensitiveContains(search))
         }
         .sorted { ($0.isPinned > $1.isPinned) || ($0.isPinned == $1.isPinned && $0.name < $1.name) }
@@ -196,15 +206,13 @@ struct CronRow: View {
             }
         }
         .padding(.vertical, 2)
-        // Disabled tasks are dimmed as a whole so they stand apart from
-        // enabled ones at a glance.
-        .opacity(cron.isEnabled ? 1 : 0.55)
     }
     private var statusColor: Color {
         switch cron.status {
         case 0: return .green
-        case 5: return .red
-        default: return .gray
+        case 2: return .red
+        case 3: return .orange
+        default: return cron.isDisabled == 1 ? .red : .gray
         }
     }
 }
@@ -246,7 +254,7 @@ struct CronDetailView: View {
                     Button("立即运行") { Task { await act({ try await $0.runCrons([cron.id]) }, apply: { cron.status = 0 }) } }
                 }
                 if cron.isEnabled {
-                    Button("禁用") { Task { await act({ try await $0.disableCrons([cron.id]) }, apply: { cron.status = 5; cron.isDisabled = 1 }) } }
+                    Button("禁用") { Task { await act({ try await $0.disableCrons([cron.id]) }, apply: { cron.status = 2; cron.isDisabled = 1 }) } }
                 } else {
                     Button("启用") { Task { await act({ try await $0.enableCrons([cron.id]) }, apply: { cron.status = 1; cron.isDisabled = 0 }) } }
                 }

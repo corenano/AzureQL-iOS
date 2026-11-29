@@ -60,7 +60,16 @@ struct LogView: View {
     }
 
     private var displayText: String {
-        if search.isEmpty { return text.isEmpty ? "（暂无日志）" : text }
+        if search.isEmpty {
+            if text.isEmpty { return "（暂无日志）" }
+            // Rendering megabytes of monospaced text in one Text view is
+            // slow; show the tail with a note.
+            let cap = 400_000
+            if text.count > cap {
+                return "（日志较长，仅显示最后部分）\n" + String(text.suffix(cap))
+            }
+            return text
+        }
         let lines = text.components(separatedBy: .newlines).filter { $0.localizedCaseInsensitiveContains(search) }
         return lines.isEmpty ? "（无匹配行）" : lines.joined(separator: "\n")
     }

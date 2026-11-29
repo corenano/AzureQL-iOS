@@ -27,18 +27,33 @@ let border = CGPath(roundedRect: CGRect(x: 60, y: 60, width: size - 120, height:
 ctx.addPath(border)
 ctx.strokePath()
 
-// "QL" text
-let font = CTFontCreateWithName("Helvetica-Bold" as CFString, 420, nil)
-let attrs: [NSAttributedString.Key: Any] = [
-    NSAttributedString.Key(kCTFontAttributeName as String): font,
-    NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(red: 1, green: 1, blue: 1, alpha: 1),
-]
-let str = NSAttributedString(string: "QL", attributes: attrs)
-let line = CTLineCreateWithAttributedString(str)
-let bounds = CTLineGetBoundsWithOptions(line, [])
-ctx.textPosition = CGPoint(x: (CGFloat(size) - bounds.width) / 2 - bounds.minX,
-                           y: (CGFloat(size) - bounds.height) / 2 - bounds.minY)
-CTLineDraw(line, ctx)
+// Server-rack glyph: two stacked units with indicator dots and vent lines.
+let white = CGColor(red: 1, green: 1, blue: 1, alpha: 1)
+ctx.setFillColor(white)
+ctx.setStrokeColor(white)
+
+func unit(y: CGFloat) {
+    let rect = CGRect(x: 232, y: y, width: 560, height: 200)
+    let path = CGPath(roundedRect: rect, cornerWidth: 36, cornerHeight: 36, transform: nil)
+    ctx.setLineWidth(26)
+    ctx.addPath(path)
+    ctx.strokePath()
+    // indicator dots
+    for i in 0..<2 {
+        let dot = CGRect(x: 292 + CGFloat(i) * 72, y: y + 78, width: 44, height: 44)
+        ctx.fillEllipse(in: dot)
+    }
+    // vent lines
+    ctx.setLineWidth(20)
+    for i in 0..<3 {
+        let ly = y + 62 + CGFloat(i) * 38
+        ctx.move(to: CGPoint(x: 470, y: ly))
+        ctx.addLine(to: CGPoint(x: 720, y: ly))
+        ctx.strokePath()
+    }
+}
+unit(y: 545)
+unit(y: 275)
 
 guard let image = ctx.makeImage() else { fatalError("cannot make image") }
 let outPath = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "icon-1024.png"

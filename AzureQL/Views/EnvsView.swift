@@ -6,7 +6,7 @@ struct EnvsView: View {
     @State private var search = ""
     @State private var errorText: String? = nil
     @State private var isLoading = false
-    @State private var showEditor = false
+    @State private var showNew = false
     @State private var editing: EnvItem? = nil
     @State private var selection = Set<Int>()
     @State private var editMode: EditMode = .inactive
@@ -31,13 +31,13 @@ struct EnvsView: View {
                                 else { selection.insert(env.id) }
                             } else {
                                 editing = env
-                                showEditor = true
                             }
                         } label: {
                             EnvRow(env: env)
                         }
                         .buttonStyle(.plain)
                         .tag(env.id)
+                        .listRowBackground(env.isEnabled ? Color(.systemBackground) : Color(.secondarySystemBackground))
                         .swipeActions(edge: .leading) {
                                 if env.isEnabled {
                                     Button {
@@ -55,7 +55,6 @@ struct EnvsView: View {
                                 } label: { Label("删除", systemImage: "trash") }
                                 Button {
                                     editing = env
-                                    showEditor = true
                                 } label: { Label("编辑", systemImage: "pencil") }
                             }
                     }
@@ -84,8 +83,7 @@ struct EnvsView: View {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Menu {
                         Button {
-                            editing = nil
-                            showEditor = true
+                            showNew = true
                         } label: { Label("新建", systemImage: "plus") }
                         Button {
                             showImport = true
@@ -95,8 +93,11 @@ struct EnvsView: View {
             }
             .refreshable { await load() }
             .task { await load() }
-            .sheet(isPresented: $showEditor) {
-                EnvEditView(env: editing) { await load() }
+            .sheet(item: $editing) { item in
+                EnvEditView(env: item) { await load() }
+            }
+            .sheet(isPresented: $showNew) {
+                EnvEditView(env: nil) { await load() }
             }
             .sheet(isPresented: $showImport) {
                 EnvImportView(text: $importText) { await load() }
@@ -190,7 +191,6 @@ struct EnvRow: View {
         .padding(.vertical, 2)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-        .opacity(env.isEnabled ? 1 : 0.55)
     }
 }
 

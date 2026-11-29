@@ -35,8 +35,12 @@ extension Error {
 /// - openAPI mode: /open/* with app token from client_id/client_secret
 final class APIClient {
     private(set) var profile: ServerProfile
-    private var token: String?
-    private var tokenExpiry: Date?
+    private var token: String? {
+        didSet { persistToken() }
+    }
+    private var tokenExpiry: Date? {
+        didSet { persistTokenExpiry() }
+    }
     private let tlsDelegate = TLSDelegate()
     private lazy var session: URLSession = {
         let cfg = URLSessionConfiguration.default
@@ -48,6 +52,64 @@ final class APIClient {
     init(profile: ServerProfile) {
         self.profile = profile
         configureTLS()
+        restoreToken()
+    }
+
+    /// Persist the session token so relaunching the app does not force a
+    /// fresh password login (which also triggers a panel login alert).
+    private func persistToken() {
+        if let token, !token.isEmpty {
+            KeychainStore.set(token, for: KeychainStore.tokenKey(profile.id))
+        } else {
+            KeychainStore.delete(KeychainStore.tokenKey(profile.id))
+        }
+    }
+
+    private func persistTokenExpiry() {
+        if let tokenExpiry {
+            KeychainStore.set(String(tokenExpiry.timeIntervalSince1970),
+                              for: KeychainStore.tokenExpiryKey(profile.id))
+        } else {
+            KeychainStore.delete(KeychainStore.tokenExpiryKey(profile.id))
+        }
+    }
+
+    private func restoreToken() {
+        guard let saved = KeychainStore.get(KeychainStore.tokenKey(profile.id)), !saved.isEmpty else { return }
+        var expiry: Date? = nil
+        if let raw = KeychainStore.get(KeychainStore.tokenExpiryKey(profile.id)),
+           let ts = Double(raw) {
+            expiry = Date(timeIntervalSince1970: ts)
+        }
+        if let expiry, expiry <= Date() {
+            KeychainStore.delete(KeychainStore.tokenKey(profile.id))
+            KeychainStore.delete(KeychainStore.tokenExpiryKey(profile.id))
+            return
+        }
+        // Assign without triggering didSet persistence loops is unnecessary:
+        // didSet simply re-saves the same values.
+        token = saved
+        tokenExpiry = expiry
+    }
+
+    /// Expiry from a JWT's `exp` claim, when present.
+    private static func jwtExpiry(_ jwt: String) -> Date? {
+        let parts = jwt.split(separator: ".")
+        guard parts.count >= 2 else { return nil }
+        var b64 = String(parts[1])
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        while b64.count % 4 != 0 { b64 += "=" }
+        guard let data = Data(base64Encoded: b64),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let exp = obj["exp"] as? Double else { return nil }
+        return Date(timeIntervalSince1970: exp)
+    }
+
+    var hasValidToken: Bool {
+        guard token != nil else { return false }
+        if let tokenExpiry, tokenExpiry <= Date() { return false }
+        return true
     }
 
     func updateProfile(_ p: ServerProfile) {
@@ -85,6 +147,7 @@ final class APIClient {
                 path: "/api/user/login", method: "POST", jsonBody: body, authorized: false)
             if let t = result.token, !t.isEmpty {
                 token = t
+                tokenExpiry = Self.jwtExpiry(t)
                 return
             }
             throw APIError.twoFactorRequired
@@ -106,6 +169,7 @@ final class APIClient {
             throw APIError.server(code: 401, message: "两步验证登录失败")
         }
         token = t
+        tokenExpiry = Self.jwtExpiry(t)
     }
 
     func logout() async {
