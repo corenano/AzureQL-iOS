@@ -40,7 +40,7 @@ struct EnvsView: View {
                             }
                             .swipeActions(edge: .trailing) {
                                 Button(role: .destructive) {
-                                    Task { await act { try await $0.deleteEnvs([env.id]) } }
+                                    Task { await deleteEnvsLocally([env.id]) }
                                 } label: { Label("删除", systemImage: "trash") }
                             }
                     }
@@ -55,7 +55,7 @@ struct EnvsView: View {
                     HStack(spacing: 16) {
                         Button("启用") { Task { await act { try await $0.enableEnvs(Array(selection)) } } }
                         Button("禁用") { Task { await act { try await $0.disableEnvs(Array(selection)) } } }
-                        Button("删除", role: .destructive) { Task { await act { try await $0.deleteEnvs(Array(selection)) } } }
+                        Button("删除", role: .destructive) { Task { await deleteEnvsLocally(Array(selection)) } }
                     }
                     .font(.subheadline)
                     .padding(10)
@@ -117,9 +117,24 @@ struct EnvsView: View {
         isLoading = true
         defer { isLoading = false }
         do {
-            envs = try await api.listEnvs()
+            envs = try await api.listEnvs().dedupedByID
             if let pid = appState.currentProfileID { CacheStore.save(envs, profileID: pid, key: "envs") }
             errorText = nil
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+
+    /// Delete on the server, then remove locally. A full reload racing the
+    /// swipe-delete animation crashes SwiftUI's list diffing.
+    private func deleteEnvsLocally(_ ids: [Int]) async {
+        guard let api = appState.api else { return }
+        do {
+            try await api.deleteEnvs(ids)
+            let idSet = Set(ids)
+            envs.removeAll { idSet.contains($0.id) }
+            selection.subtract(idSet)
+            if let pid = appState.currentProfileID { CacheStore.save(envs, profileID: pid, key: "envs") }
         } catch {
             errorText = error.localizedDescription
         }

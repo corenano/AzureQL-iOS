@@ -52,6 +52,15 @@ struct PagedList<T: Decodable>: Decodable {
 // label arrays as strings. These helpers accept number/string/null variants
 // so one odd field never fails the whole response.
 
+extension Array where Element: Identifiable, Element.ID == Int {
+    /// Drop duplicate ids (keeps first). Duplicate Identifiable ids crash
+    /// SwiftUI List diffing ("invalid number of items in section").
+    var dedupedByID: [Element] {
+        var seen = Set<Int>()
+        return filter { seen.insert($0.id).inserted }
+    }
+}
+
 extension KeyedDecodingContainer {
     func flexInt(_ key: Key) -> Int? {
         if let v = try? decodeIfPresent(Int.self, forKey: key) { return v }

@@ -54,13 +54,13 @@ struct DependenciesView: View {
                     }
                     .swipeActions(edge: .trailing) {
                         Button(role: .destructive) {
-                            Task { await act { try await $0.deleteDependencies([dep.id]) } }
+                            Task { await deleteDepsLocally([dep.id], force: false) }
                         } label: { Label("卸载", systemImage: "trash") }
                         Button {
                             Task { await act { try await $0.reinstallDependencies([dep.id]) } }
                         } label: { Label("重装", systemImage: "arrow.clockwise") }
                         Button(role: .destructive) {
-                            Task { await act { try await $0.forceDeleteDependencies([dep.id]) } }
+                            Task { await deleteDepsLocally([dep.id], force: true) }
                         } label: { Label("强制删除", systemImage: "exclamationmark.trash") }
                     }
                 }
@@ -142,9 +142,23 @@ struct DependenciesView: View {
         isLoading = true
         defer { isLoading = false }
         do {
-            deps = try await api.listDependencies(type: typeFilter)
+            deps = try await api.listDependencies(type: typeFilter).dedupedByID
             if let pid = appState.currentProfileID { CacheStore.save(deps, profileID: pid, key: "dependencies-\(typeFilter)") }
             errorText = nil
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+
+    /// Delete on the server, then remove locally. A full reload racing the
+    /// swipe-delete animation crashes SwiftUI's list diffing.
+    private func deleteDepsLocally(_ ids: [Int], force: Bool) async {
+        guard let api = appState.api else { return }
+        do {
+            if force { try await api.forceDeleteDependencies(ids) } else { try await api.deleteDependencies(ids) }
+            let idSet = Set(ids)
+            deps.removeAll { idSet.contains($0.id) }
+            if let pid = appState.currentProfileID { CacheStore.save(deps, profileID: pid, key: "dependencies-\(typeFilter)") }
         } catch {
             errorText = error.localizedDescription
         }

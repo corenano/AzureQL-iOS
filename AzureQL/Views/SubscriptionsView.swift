@@ -52,7 +52,7 @@ struct SubscriptionsView: View {
                     }
                     .swipeActions(edge: .trailing) {
                         Button(role: .destructive) {
-                            Task { await act { try await $0.deleteSubscriptions([sub.id]) } }
+                            Task { await deleteSubsLocally([sub.id]) }
                         } label: { Label("删除", systemImage: "trash") }
                         Button {
                             editing = sub
@@ -100,9 +100,23 @@ struct SubscriptionsView: View {
         isLoading = true
         defer { isLoading = false }
         do {
-            subs = try await api.listSubscriptions()
+            subs = try await api.listSubscriptions().dedupedByID
             if let pid = appState.currentProfileID { CacheStore.save(subs, profileID: pid, key: "subscriptions") }
             errorText = nil
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+
+    /// Delete on the server, then remove locally. A full reload racing the
+    /// swipe-delete animation crashes SwiftUI's list diffing.
+    private func deleteSubsLocally(_ ids: [Int]) async {
+        guard let api = appState.api else { return }
+        do {
+            try await api.deleteSubscriptions(ids)
+            let idSet = Set(ids)
+            subs.removeAll { idSet.contains($0.id) }
+            if let pid = appState.currentProfileID { CacheStore.save(subs, profileID: pid, key: "subscriptions") }
         } catch {
             errorText = error.localizedDescription
         }

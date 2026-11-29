@@ -27,7 +27,7 @@ struct AppsView: View {
                     }
                     .swipeActions(edge: .trailing) {
                         Button(role: .destructive) {
-                            Task { await act { try await $0.deleteApps([app.id]) } }
+                            Task { await deleteAppsLocally([app.id]) }
                         } label: { Label("删除", systemImage: "trash") }
                         Button {
                             editing = app
@@ -62,8 +62,21 @@ struct AppsView: View {
         isLoading = true
         defer { isLoading = false }
         do {
-            apps = try await api.listApps()
+            apps = try await api.listApps().dedupedByID
             errorText = nil
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+
+    /// Delete on the server, then remove locally. A full reload racing the
+    /// swipe-delete animation crashes SwiftUI's list diffing.
+    private func deleteAppsLocally(_ ids: [Int]) async {
+        guard let api = appState.api else { return }
+        do {
+            try await api.deleteApps(ids)
+            let idSet = Set(ids)
+            apps.removeAll { idSet.contains($0.id) }
         } catch {
             errorText = error.localizedDescription
         }

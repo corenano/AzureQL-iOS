@@ -51,7 +51,7 @@ struct CronsView: View {
                         }
                         .swipeActions(edge: .trailing) {
                             Button(role: .destructive) {
-                                Task { await act { try await $0.deleteCrons([cron.id]) } }
+                                Task { await deleteCronsLocally([cron.id]) }
                             } label: { Label("删除", systemImage: "trash") }
                             Button {
                                 editing = cron
@@ -106,7 +106,7 @@ struct CronsView: View {
             Button("停止") { Task { await act { try await $0.stopCrons(Array(selection)) } } }
             Button("启用") { Task { await act { try await $0.enableCrons(Array(selection)) } } }
             Button("禁用") { Task { await act { try await $0.disableCrons(Array(selection)) } } }
-            Button("删除", role: .destructive) { Task { await act { try await $0.deleteCrons(Array(selection)) } } }
+            Button("删除", role: .destructive) { Task { await deleteCronsLocally(Array(selection)) } }
         }
         .font(.subheadline)
         .padding(10)
@@ -130,9 +130,24 @@ struct CronsView: View {
         isLoading = true
         defer { isLoading = false }
         do {
-            crons = try await api.listCrons()
+            crons = try await api.listCrons().dedupedByID
             if let pid = appState.currentProfileID { CacheStore.save(crons, profileID: pid, key: "crons") }
             errorText = nil
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+
+    /// Delete on the server, then remove locally. A full reload racing the
+    /// swipe-delete animation crashes SwiftUI's list diffing.
+    private func deleteCronsLocally(_ ids: [Int]) async {
+        guard let api = appState.api else { return }
+        do {
+            try await api.deleteCrons(ids)
+            let idSet = Set(ids)
+            crons.removeAll { idSet.contains($0.id) }
+            selection.subtract(idSet)
+            if let pid = appState.currentProfileID { CacheStore.save(crons, profileID: pid, key: "crons") }
         } catch {
             errorText = error.localizedDescription
         }
