@@ -114,7 +114,8 @@ struct UserSettingsView: View {
             return
         }
         do {
-            let username = info?.username ?? (try? await api.userInfo())?.username ?? ""
+            var username = info?.username ?? ""
+            if username.isEmpty { username = (try? await api.userInfo())?.username ?? "" }
             try await api.updatePassword(username: username, newPassword: newPassword)
             if let pid = appState.currentProfileID {
                 KeychainStore.set(newPassword, for: KeychainStore.passwordKey(pid))
