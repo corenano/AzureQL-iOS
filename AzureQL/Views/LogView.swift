@@ -26,12 +26,27 @@ struct LogView: View {
             if let errorText {
                 Text(errorText).foregroundColor(.red).padding()
             }
-            ScrollView {
-                Text(displayText)
-                    .font(.system(.caption, design: .monospaced))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(8)
-                    .textSelection(.enabled)
+            if isLoading && text.isEmpty {
+                VStack(spacing: 12) {
+                    ProgressView()
+                    Text("加载日志中…").font(.caption).foregroundColor(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        Text(displayText)
+                            .font(.system(.caption, design: .monospaced))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(8)
+                            .textSelection(.enabled)
+                        Color.clear.frame(height: 1).id("logBottom")
+                    }
+                    .onChange(of: text) { _ in
+                        // Land at the newest lines once content arrives.
+                        if search.isEmpty { proxy.scrollTo("logBottom", anchor: .bottom) }
+                    }
+                }
             }
         }
         .navigationTitle(title)

@@ -204,10 +204,10 @@ struct CronRow: View {
             Text(cron.command).font(.caption).foregroundColor(.secondary).lineLimit(1)
             HStack(spacing: 10) {
                 Label(cron.schedule, systemImage: "clock").font(.caption2).foregroundColor(.secondary)
-                if let t = cron.lastRunningTime {
+                if let t = cron.lastStartTime {
                     Text("上次：\(formatDateTime(t))").font(.caption2).foregroundColor(.secondary)
                 }
-                if let d = cron.lastExecutionTime {
+                if let d = cron.lastDuration {
                     Text("耗时：\(formatDuration(d))").font(.caption2).foregroundColor(.secondary)
                 }
             }
@@ -251,8 +251,8 @@ struct CronDetailView: View {
                 }
                 if !cron.taskBefore.isEmpty { LabeledContent("前置任务", value: cron.taskBefore) }
                 if !cron.taskAfter.isEmpty { LabeledContent("后置任务", value: cron.taskAfter) }
-                if let t = cron.lastRunningTime { LabeledContent("上次运行", value: formatDateTime(t)) }
-                if let d = cron.lastExecutionTime { LabeledContent("上次耗时", value: formatDuration(d)) }
+                if let t = cron.lastStartTime { LabeledContent("上次运行", value: formatDateTime(t)) }
+                if let d = cron.lastDuration { LabeledContent("上次耗时", value: formatDuration(d)) }
             }
             Section("操作") {
                 if cron.isRunning {

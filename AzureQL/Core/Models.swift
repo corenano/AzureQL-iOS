@@ -188,8 +188,12 @@ struct CronItem: Codable, Identifiable, Hashable {
     var taskAfter: String = ""
     var pid: Int? = nil
     var logPath: String = ""
-    var lastRunningTime: Double? = nil
-    var lastExecutionTime: Double? = nil
+    // Upstream field names are swapped vs. intuition (shell/share.sh
+    // handle_task_end → update_cron): `last_execution_time` is the task
+    // START timestamp (epoch seconds), `last_running_time` is the run
+    // DURATION in seconds.
+    var lastDuration: Double? = nil      // wire: last_running_time (seconds)
+    var lastStartTime: Double? = nil     // wire: last_execution_time (epoch s)
     var isDisabled: Int = 0
     var isPinned: Int = 0
     var createdAt: String? = nil
@@ -202,8 +206,8 @@ struct CronItem: Codable, Identifiable, Hashable {
         case taskBefore = "task_before"
         case taskAfter = "task_after"
         case logPath = "log_path"
-        case lastRunningTime = "last_running_time"
-        case lastExecutionTime = "last_execution_time"
+        case lastDuration = "last_running_time"
+        case lastStartTime = "last_execution_time"
         case isDisabled, isPinned, createdAt, updatedAt
     }
 
@@ -234,8 +238,8 @@ extension CronItem {
         taskAfter = c.flexString(.taskAfter) ?? ""
         pid = c.flexInt(.pid)
         logPath = c.flexString(.logPath) ?? ""
-        lastRunningTime = c.flexDouble(.lastRunningTime)
-        lastExecutionTime = c.flexDouble(.lastExecutionTime)
+        lastDuration = c.flexDouble(.lastDuration)
+        lastStartTime = c.flexDouble(.lastStartTime)
         isDisabled = c.flexInt(.isDisabled) ?? 0
         isPinned = c.flexInt(.isPinned) ?? 0
         createdAt = c.flexString(.createdAt)
