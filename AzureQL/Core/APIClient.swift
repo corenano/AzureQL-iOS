@@ -350,6 +350,18 @@ final class APIClient {
         try await request(path: "/scripts/detail", query: ["file": filename, "path": path])
     }
     func saveScript(_ p: ScriptSavePayload) async throws { let _: EmptyData = try await request(path: "/scripts", method: "POST", jsonBody: p) }
+    func scriptHistoryList(filename: String, path: String) async throws -> ScriptHistoryList {
+        try await request(path: "/scripts/history", query: ["filename": filename, "path": path])
+    }
+    func scriptHistoryDetail(filename: String, path: String, id: String) async throws -> ScriptHistoryDetail {
+        try await request(path: "/scripts/history/detail", query: ["filename": filename, "path": path, "id": id])
+    }
+    func scriptHistoryRestore(filename: String, path: String, id: String, expectedHash: String) async throws -> ScriptRestoreResult {
+        struct R: Encodable { var filename: String; var path: String; var id: String; var expectedHash: String }
+        return try await request(
+            path: "/scripts/history/restore", method: "PUT",
+            jsonBody: R(filename: filename, path: path, id: id, expectedHash: expectedHash))
+    }
     func deleteScript(_ p: ScriptRefPayload) async throws { let _: EmptyData = try await request(path: "/scripts", method: "DELETE", jsonBody: p) }
     func renameScript(_ p: ScriptRenamePayload) async throws { let _: EmptyData = try await request(path: "/scripts/rename", method: "PUT", jsonBody: p) }
     func runScript(_ p: ScriptRefPayload) async throws -> Int { try await request(path: "/scripts/run", method: "PUT", jsonBody: p) }

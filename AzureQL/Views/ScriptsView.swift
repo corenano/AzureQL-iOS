@@ -351,8 +351,8 @@ struct ScriptEditorView: View {
         do {
             try await api.saveScript(ScriptSavePayload(filename: node.filename, content: content, path: node.path))
             original = content
+            // Server records a history version on save (scripts/history).
             if let pid = appState.currentProfileID {
-                ScriptHistory.save(profileID: pid, filename: node.filename, path: node.path, content: content)
                 ScriptHistory.clearDraft(profileID: pid, filename: node.filename, path: node.path)
             }
             errorText = nil
@@ -378,23 +378,42 @@ struct ScriptHistoryView: View {
     var current: String
     var onRestore: (String) -> Void
 
-    @State private var snapshots: [ScriptHistory.Snapshot] = []
-    @State private var selected: ScriptHistory.Snapshot? = nil
+    @State private var versions: [ScriptHistoryVersion] = []
+    @State private var currentHash: String? = nil
+    @State private var isLoading = true
+    @State private var errorText: String? = nil
+    @State private var selected: ScriptHistoryVersion? = nil
+    @State private var detail: ScriptHistoryDetail? = nil
 
     var body: some View {
         NavigationStack {
-            List {
-                if snapshots.isEmpty {
-                    Text("暂无历史版本（保存后自动记录）").foregroundColor(.secondary)
-                }
-                ForEach(snapshots) { snap in
-                    Button {
-                        selected = snap
-                    } label: {
-                        VStack(alignment: .leading) {
-                            Text(snap.date.formatted(date: .abbreviated, time: .shortened))
-                                .font(.subheadline)
-                            Text("\(snap.content.count) 字符").font(.caption).foregroundColor(.secondary)
+            Group {
+                if isLoading {
+                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let errorText {
+                    Text(errorText).foregroundColor(.red).padding()
+                } else {
+                    List {
+                        if versions.isEmpty {
+                            Text("暂无历史版本（保存后自动记录）").foregroundColor(.secondary)
+                        }
+                        ForEach(versions) { v in
+                            Button {
+                                selected = v
+                                detail = nil
+                                Task { await loadDetail(v) }
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack {
+                                        Text(formatHistoryDate(v.createdAt)).font(.subheadline)
+                                        if v.identical == true {
+                                            Text("当前").font(.caption2).foregroundColor(.green)
+                                        }
+                                    }
+                                    Text("\(sourceLabel(v.source)) · \(formatBytes(Double(v.size ?? 0)))")
+                                        .font(.caption).foregroundColor(.secondary)
+                                }
+                            }
                         }
                     }
                 }
@@ -403,18 +422,73 @@ struct ScriptHistoryView: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) { Button("关闭") { dismiss() } }
             }
-            .onAppear {
-                if let pid = appState.currentProfileID {
-                    snapshots = ScriptHistory.snapshots(profileID: pid, filename: node.filename, path: node.path)
-                }
-            }
-            .sheet(item: $selected) { snap in
-                DiffView(old: snap.content, new: current) {
-                    onRestore(snap.content)
-                    dismiss()
+            .task { await load() }
+            .sheet(item: $selected) { v in
+                if let detail, let content = detail.version?.content {
+                    DiffView(old: content, new: detail.current ?? current) {
+                        await restore(v, expectedHash: detail.currentHash ?? currentHash)
+                    }
+                } else if let errorText {
+                    Text(errorText).foregroundColor(.red).padding()
+                } else {
+                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
         }
+    }
+
+    private func load() async {
+        guard let api = appState.api else { return }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            let list = try await api.scriptHistoryList(filename: node.filename, path: node.path)
+            versions = list.versions
+            currentHash = list.currentHash
+            errorText = nil
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+
+    private func loadDetail(_ v: ScriptHistoryVersion) async {
+        guard let api = appState.api else { return }
+        do {
+            detail = try await api.scriptHistoryDetail(filename: node.filename, path: node.path, id: v.id)
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+
+    private func restore(_ v: ScriptHistoryVersion, expectedHash: String?) async {
+        guard let api = appState.api, let expectedHash else { return }
+        do {
+            let r = try await api.scriptHistoryRestore(
+                filename: node.filename, path: node.path, id: v.id, expectedHash: expectedHash)
+            if let c = r.content { onRestore(c) }
+            dismiss()
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+
+    private func sourceLabel(_ s: String?) -> String {
+        switch s {
+        case "save": return "保存"
+        case "restore": return "恢复"
+        case "baseline": return "基线"
+        case "external": return "外部修改"
+        default: return s ?? "-"
+        }
+    }
+
+    private func formatHistoryDate(_ iso: String?) -> String {
+        guard let iso else { return "-" }
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let d = f.date(from: iso) ?? ISO8601DateFormatter().date(from: iso)
+        guard let d else { return iso }
+        return d.formatted(date: .abbreviated, time: .shortened)
     }
 }
 
@@ -422,7 +496,7 @@ struct DiffView: View {
     @Environment(\.dismiss) var dismiss
     var old: String
     var new: String
-    var onRestore: () -> Void
+    var onRestore: () async -> Void
 
     var body: some View {
         NavigationStack {
@@ -443,8 +517,7 @@ struct DiffView: View {
                 ToolbarItem(placement: .navigationBarLeading) { Button("关闭") { dismiss() } }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("恢复此版本") {
-                        onRestore()
-                        dismiss()
+                        Task { await onRestore() }
                     }
                 }
             }

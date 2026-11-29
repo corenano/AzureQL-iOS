@@ -712,6 +712,36 @@ struct UpdateCheckInfo: Decodable {
     var lastLogLink: String?
 }
 
+// MARK: - Script history (server-side, Qinglong back/shared/scriptHistory.ts)
+
+struct ScriptHistoryVersion: Decodable, Identifiable {
+    var id: String
+    var createdAt: String?
+    var source: String?      // baseline / save / restore / external
+    var hash: String?
+    var size: Int?
+    var identical: Bool?
+    var content: String?     // only present in detail responses
+}
+
+struct ScriptHistoryList: Decodable {
+    var versions: [ScriptHistoryVersion] = []
+    var currentHash: String?
+    var limit: Int?
+}
+
+struct ScriptHistoryDetail: Decodable {
+    var version: ScriptHistoryVersion?
+    var current: String?
+    var currentHash: String?
+}
+
+struct ScriptRestoreResult: Decodable {
+    var content: String?
+    var changed: Bool?
+    var historyRecorded: Bool?
+}
+
 // MARK: - Dashboard
 // Shapes verified against Qinglong back/api/dashboard.ts.
 
